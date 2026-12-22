@@ -10,6 +10,7 @@ import { createClient } from 'npm:@supabase/supabase-js@2'
 
 const env = (k: string, d = '') => Deno.env.get(k) ?? d
 const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), { auth: { persistSession: false } })
+// the default pair's public half; a server with its own keys keeps it in private.settings (supabase/push.sql)
 const VAPID_PUBLIC = 'BHUzRDOyP0IEV4Pmxk6xKs4U_Ln8BGw2BsXe4ZGvQ6P__T1tPUyfdg1-UITLJNwah0ldTrmfnUbzskVMhJ7zzrM'
 
 type Rec = Record<string, any>
@@ -27,14 +28,23 @@ async function load(kind: string, recentOnly = false) {
   return out
 }
 
-const save = (kind: string, id: string, data: Rec) => db.from('records').upsert({ kind, id, data, deleted: false }, { onConflict: 'kind,id' })
+/** Saves only alerts that never existed. One that was read or cleared stays that way. Returns the new ones */
+async function addNew(list: Rec[]): Promise<Rec[]> {
+  if (!list.length) return []
+  const { data, error } = await db.from('records').upsert(list.map((n) => ({ kind: 'notifications', id: n.id, data: n, deleted: false })), { onConflict: 'kind,id', ignoreDuplicates: true }).select('data')
+  if (error) throw error
+  return data.map((r) => r.data)
+}
 
 let keyReady = false
 async function vapid() {
   if (keyReady) return true
-  const { data, error } = await db.rpc('push_private_key')
+  const [{ data, error }, { data: pub }, { data: owner }] = await Promise.all([
+    db.rpc('push_private_key'), db.rpc('push_public_key'), db.from('workspace_members').select('email').eq('role', 'owner').maybeSingle(),
+  ])
   if (error || !data) { console.error('no push key', error); return false }
-  webpush.setVapidDetails('mailto:manar55574@gmail.com', VAPID_PUBLIC, data)
+  // the push services want a contact address: the workspace owner's, unless CONTACT_EMAIL is set
+  webpush.setVapidDetails(`mailto:${env('CONTACT_EMAIL') || owner?.email}`, pub || VAPID_PUBLIC, data)
   return (keyReady = true)
 }
 
@@ -42,23 +52,21 @@ async function tick() {
   const [users, tasks, notifications] = await Promise.all([load('users'), load('tasks'), load('notifications', true)])
   const now = Date.now()
   const have = new Set(notifications.map((n) => n.id))
-  const add = async (n: Rec) => {
-    if (have.has(n.id)) return
-    const full = { ...n, at: new Date().toISOString(), read: false }
-    have.add(n.id); notifications.push(full)
-    await save('notifications', n.id, full)
-  }
+  const fired: Rec[] = []
+  const add = (n: Rec) => { if (!have.has(n.id)) { have.add(n.id); fired.push({ ...n, at: new Date().toISOString(), read: false }) } }
 
   // the same reminders the app fires, with the same ids, so the app and the server never double up
   for (const t of tasks) {
     if (!t.dueAt || t.status === 'done') continue
     const due = new Date(t.dueAt).getTime()
     if (t.remindBefore > 0 && now >= due - t.remindBefore * 60000 && now < due && t.assigneeId)
-      await add({ id: `rem:${t.id}:${t.dueAt}`, userId: t.assigneeId, companyId: t.companyId, kind: 'reminder', title: `فاضل ${Math.max(1, Math.round((due - now) / 60000))} دقيقة على الميعاد`, body: t.title, taskId: t.id })
+      add({ id: `rem:${t.id}:${t.dueAt}`, userId: t.assigneeId, companyId: t.companyId, kind: 'reminder', title: `فاضل ${Math.max(1, Math.round((due - now) / 60000))} دقيقة على الميعاد`, body: t.title, taskId: t.id })
     if (now >= due && now - due < 3 * 864e5)
       for (const u of new Set([t.assigneeId, t.creatorId].filter(Boolean)))
-        await add({ id: `late:${t.id}:${t.dueAt}:${u}`, userId: u, companyId: t.companyId, kind: 'overdue', title: 'مهمة عدّت ميعادها', body: t.title, taskId: t.id })
+        add({ id: `late:${t.id}:${t.dueAt}:${u}`, userId: u, companyId: t.companyId, kind: 'overdue', title: 'مهمة عدّت ميعادها', body: t.title, taskId: t.id })
   }
+
+  notifications.push(...await addNew(fired))
 
   // fresh = unread and from the last 15 minutes (a device that was off doesn't get a pile of old ones)
   const fresh = notifications.filter((n) => !n.read && now - new Date(n.at).getTime() < 15 * 60e3)
@@ -92,7 +100,11 @@ async function tick() {
       } catch (e: any) {
         // the phone unsubscribed or the app was removed: forget the device
         if (e?.statusCode === 404 || e?.statusCode === 410) await db.from('push_subs').delete().eq('endpoint', s.endpoint)
-        else console.error('push failed', e?.statusCode, e?.body ?? e)
+        else {
+          // a passing problem: give the claim back so the next minute tries again
+          console.error('push failed', e?.statusCode, e?.body ?? e)
+          await db.from('push_sent').delete().eq('notification_id', n.id).eq('endpoint', s.endpoint)
+        }
       }
     }
   }

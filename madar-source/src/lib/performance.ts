@@ -1,4 +1,5 @@
-import type { AttendanceRecord, Company, ID, Kpi, Leave, MonthlyRating, RatingCriterion, ReviewGrade, ReviewRecommendation, Task } from './types'
+import { DEFAULT_TZ, shiftOf } from './shift'
+import type { AttendanceRecord, Company, ID, Kpi, KpiPeriod, Leave, MonthlyRating, RatingCriterion, ReviewGrade, ReviewRecommendation, Task } from './types'
 
 /* ---------- months ---------- */
 
@@ -25,9 +26,9 @@ export const lastMonths = (n: number, from = monthKey()) => Array.from({ length:
 export type PartKey = 'delivery' | 'punctuality' | 'plan' | 'rating' | 'quality'
 
 export const PARTS: { key: PartKey; label: string; weight: number; hint: string }[] = [
-  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي خلصت قبل ميعادها من كل مهام الشهر' },
+  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه مش داخلة' },
   { key: 'punctuality', label: 'الالتزام بالمواعيد', weight: 20, hint: 'أيام الحضور في الميعاد والانصراف في الميعاد، من كل أيام الشغل (الغياب من غير إجازة بيتحسب لو الشركة مفعّلاه)' },
-  { key: 'plan', label: 'تنفيذ خطة اليوم', weight: 15, hint: 'المهام اللي خلصت من اللي اختارها مع الحضور' },
+  { key: 'plan', label: 'تنفيذ خطة اليوم', weight: 15, hint: 'المهام اللي اتسلمت في نفس اليوم من اللي اتختارت مع الحضور' },
   { key: 'rating', label: 'تقييم المدير', weight: 20, hint: 'متوسط تقييم المدير الشهري' },
   { key: 'quality', label: 'جودة الشغل', weight: 10, hint: 'متوسط تقييم المهام بعد ما تخلص' },
 ]
@@ -56,6 +57,7 @@ interface ScoreInput {
 
 /* ---------- attendance days (Madar check-ins and Odoo) ---------- */
 
+const dayIn = (d: string, tz = DEFAULT_TZ) => new Date(d).toLocaleDateString('en-CA', { timeZone: tz })
 const dayOf = (d: Date | string) => { const x = new Date(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}` }
 export const DEFAULT_WORKDAYS = [0, 1, 2, 3, 4] // Sunday .. Thursday
 
@@ -72,10 +74,16 @@ export interface AttendanceMonth {
  * One person's attendance in one company for a month, counted by day: a day with several
  * check-ins (a break, Odoo + Madar) counts once, judged by its first check-in and last check-out.
  */
+/** when the work was handed over: sent for review, or finished when there was no review */
+export const deliveredAt = (t: Task) => (t.status === 'done' || t.status === 'review' ? t.submittedAt ?? t.completedAt : undefined)
+
 export function attendanceMonth(data: ScoreInput, userId: ID, companyId: ID, key: string, now = new Date()): AttendanceMonth {
   const all = data.attendance.filter((a) => a.userId === userId && a.companyId === companyId)
+  const company = data.companies?.find((c) => c.id === companyId)
+  // the working day a check-in belongs to: after midnight on a night shift is still yesterday
+  const shiftDay = (a: AttendanceRecord) => (company ? shiftOf(company, a.checkInAt).day : dayOf(a.checkInAt))
   const days = new Map<string, AttendanceRecord[]>()
-  for (const a of all) if (inMonth(a.checkInAt, key)) { const k = dayOf(a.checkInAt); days.set(k, [...(days.get(k) ?? []), a]) }
+  for (const a of all) { const k = shiftDay(a); if (k.startsWith(key)) days.set(k, [...(days.get(k) ?? []), a]) }
   let onTime = 0, late = 0, early = 0
   for (const recs of days.values()) {
     const first = recs.reduce((x, y) => (x.checkInAt <= y.checkInAt ? x : y))
@@ -89,7 +97,6 @@ export function attendanceMonth(data: ScoreInput, userId: ID, companyId: ID, key
   }
 
   const absentDays: string[] = []
-  const company = data.companies?.find((c) => c.id === companyId)
   if (company?.countAbsence && all.length) {
     // only from the first day this person has any attendance here, so nobody is marked absent before they started
     const first = new Date(all.reduce((m, a) => (a.checkInAt < m ? a.checkInAt : m), all[0].checkInAt))
@@ -97,7 +104,7 @@ export function attendanceMonth(data: ScoreInput, userId: ID, companyId: ID, key
     const start = new Date(Math.max(+monthStart(key), +first))
     const end = new Date(Math.min(+monthStart(shiftMonth(key, 1)), +new Date(now.getFullYear(), now.getMonth(), now.getDate()))) // up to yesterday
     const work = company.workDays?.length ? company.workDays : DEFAULT_WORKDAYS
-    const off = (data.leaves ?? []).filter((l) => (l.userId ? l.userId === userId : !l.companyId || l.companyId === companyId))
+    const off = (data.leaves ?? []).filter((l) => (!l.status || l.status === 'approved') && (!l.companyId || l.companyId === companyId)).filter((l) => (l.userId ? l.userId === userId : !l.companyId || l.companyId === companyId))
     for (const d = new Date(start); d < end; d.setDate(d.getDate() + 1)) {
       if (!work.includes(d.getDay())) continue
       const k = dayOf(d)
@@ -123,19 +130,24 @@ export const ratingAvg = (r: MonthlyRating) => CRITERIA.reduce((s, c) => s + (r.
 export function monthScore(data: ScoreInput, userId: ID, companyId: ID, key: string, now = new Date()): MonthScore {
   const mine = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId === userId)
 
-  // tasks due this month that are already decidable (done, or past due)
-  const due = mine.filter((t) => inMonth(t.dueAt, key) && (t.status === 'done' || new Date(t.dueAt!) < now))
-  const onTime = due.filter((t) => t.status === 'done' && t.completedAt && new Date(t.completedAt) <= new Date(t.dueAt!))
+  // tasks due this month that are already decidable (handed over, or past due)
+  // …given by someone else: work people set for themselves doesn't raise or lower their score
+  const due = mine.filter((t) => t.creatorId !== userId && inMonth(t.dueAt, key) && (deliveredAt(t) || new Date(t.dueAt!) < now))
+  const onTime = due.filter((t) => { const d = deliveredAt(t); return d && new Date(d) <= new Date(t.dueAt!) })
 
   const att = data.attendance.filter((a) => a.userId === userId && a.companyId === companyId && inMonth(a.checkInAt, key))
   const am = attendanceMonth(data, userId, companyId, key, now)
   const workDays = am.present + am.absent
   const extra = [am.late && `تأخير ${am.late}`, am.early && `خروج بدري ${am.early}`, am.absent && `غياب ${am.absent}`].filter(Boolean).join(' · ')
 
-  const planned = att.flatMap((a) => a.plannedTaskIds)
-  const plannedDone = planned.filter((id) => {
+  const company = data.companies?.find((c) => c.id === companyId)
+  const planned = att.flatMap((a) => a.plannedTaskIds.map((id) => ({ id, a })))
+  const plannedDone = planned.filter(({ id, a }) => {
     const t = data.tasks.find((x) => x.id === id)
-    return t?.status === 'done'
+    const d = t && deliveredAt(t)
+    if (!d) return false
+    // done that day, or before the check-out when the day ran late
+    return dayIn(d, company?.tz) <= dayIn(a.checkInAt, company?.tz) || (!!a.checkOutAt && d <= a.checkOutAt)
   })
 
   const rating = data.ratings.find((r) => r.userId === userId && r.companyId === companyId && r.month === key)
@@ -165,10 +177,22 @@ export const scoreTone = (s: number | null) =>
 
 /* ---------- KPIs ---------- */
 
+/** "2026-12", "2026-Q4" or "2026" */
+export function kpiPeriodKey(p: KpiPeriod, d = new Date()) {
+  return p === 'year' ? String(d.getFullYear()) : p === 'quarter' ? `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}` : monthKey(d)
+}
+/** "ديسمبر 2026", "الربع 4 من 2026", "سنة 2026" */
+export function periodLabel(key: string) {
+  const q = /^(\d{4})-Q(\d)$/.exec(key)
+  return q ? `الربع ${q[2]} من ${q[1]}` : key.length === 4 ? `سنة ${key}` : monthLabel(key)
+}
+/** its period ended and the number hasn't been started over */
+export const kpiEnded = (k: Kpi, now = new Date()) => !!k.periodKey && k.periodKey !== kpiPeriodKey(k.period, now)
+
 /** 0..120 (capped), 100 = target met */
-export function kpiAchievement(k: Kpi): number {
+export function kpiAchievement(k: Pick<Kpi, 'target' | 'current' | 'higherIsBetter' | 'periodKey' | 'valueAt'>): number {
   if (k.higherIsBetter) return k.target ? Math.min(120, Math.round((k.current / k.target) * 100)) : 0
-  if (k.current <= 0) return 120
+  if (k.current <= 0) return k.periodKey && !k.valueAt ? 0 : 120 // nothing entered yet isn't a perfect zero
   return Math.min(120, Math.round((k.target / k.current) * 100))
 }
 
@@ -185,6 +209,21 @@ export function personalKpiAchievement(kpis: Kpi[], userId: ID, companyId: ID): 
   if (!mine.length) return null
   const w = mine.reduce((s, k) => s + k.weight, 0)
   return Math.round(mine.reduce((s, k) => s + Math.min(100, kpiRollup(k, kpis)) * k.weight, 0) / (w || 1))
+}
+
+/** Personal goals over a year: each closed period of that year, plus the running one */
+export function yearKpiAchievement(kpis: Kpi[], userId: ID, companyId: ID, year: number, now = new Date()): number | null {
+  const y = String(year)
+  const mine = kpis.filter((k) => k.ownerUserId === userId && k.companyId === companyId)
+  let sum = 0, weight = 0
+  for (const k of mine) {
+    const parts = (k.history ?? []).filter((h) => h.id.startsWith(y)).map((h) => Math.min(100, kpiAchievement({ ...k, current: h.value, target: h.target, valueAt: 'closed' })))
+    if ((k.periodKey ?? String(now.getFullYear())).startsWith(y)) parts.push(Math.min(100, kpiRollup(k, kpis)))
+    if (!parts.length) continue
+    sum += (parts.reduce((a, b) => a + b, 0) / parts.length) * k.weight
+    weight += k.weight
+  }
+  return weight ? Math.round(sum / weight) : null
 }
 
 export const PERIOD_LABEL = { month: 'شهري', quarter: 'ربع سنوي', year: 'سنوي' } as const

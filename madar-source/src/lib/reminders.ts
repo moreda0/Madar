@@ -48,14 +48,14 @@ export function useReminderEngine() {
         if (!t.dueAt || t.status === 'done') continue
         const due = new Date(t.dueAt).getTime()
         const audience = new Set([t.assigneeId, t.creatorId].filter(Boolean) as string[])
-        const remKey = `rem:${t.id}`
+        const remKey = `rem:${t.id}:${t.dueAt}` // a new due date re-arms them
         if (t.remindBefore > 0 && now >= due - t.remindBefore * 60000 && now < due && !s.firedReminders[remKey]) {
           s.markReminderFired(remKey)
           const mins = Math.max(1, Math.round((due - now) / 60000))
           if (t.assigneeId)
             s.notify({ id: `rem:${t.id}:${t.dueAt}`, userId: t.assigneeId, companyId: t.companyId, kind: 'reminder', title: `فاضل ${mins} دقيقة على الميعاد`, body: t.title, taskId: t.id })
         }
-        const lateKey = `late:${t.id}`
+        const lateKey = `late:${t.id}:${t.dueAt}`
         // only alert for things that became late recently (avoid a flood on first open)
         if (now >= due && now - due < 3 * 864e5 && !s.firedReminders[lateKey]) {
           s.markReminderFired(lateKey)

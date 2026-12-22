@@ -7,6 +7,7 @@ import { dueLabel, fmtDay, fmtMonth, hexA, PRIORITY_COLOR, PRIORITY_LABEL, PRIOR
 import { TaskRow } from '../components/TaskRow'
 import { Avatar, Empty } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { g } from '../lib/words'
 
 type View = 'list' | 'kanban' | 'calendar'
 
@@ -41,7 +42,7 @@ export function Tasks() {
         <div className="row wrap" style={{ gap: 8 }}>
           <div style={{ position: 'relative' }}>
             <Icon name="search" size={16} className="muted" style={{ position: 'absolute', insetInlineStart: 12, top: 14 }} />
-            <input className="input" style={{ paddingInlineStart: 36, width: 200 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder="دوري على مهمة" aria-label="بحث" />
+            <input className="input" style={{ paddingInlineStart: 36, width: 200 }} value={q} onChange={(e) => setQ(e.target.value)} placeholder={g('دوري على مهمة')} aria-label="بحث" />
           </div>
           <select className="select" style={{ width: 'auto' }} value={who} onChange={(e) => setWho(e.target.value as typeof who)} aria-label="المسؤول">
             <option value="all">كل الناس</option>
@@ -116,7 +117,7 @@ function KanbanView({ tasks }: { tasks: Task[] }) {
               {STATUS_LABEL[st]}
               <span className="num muted" style={{ fontWeight: 400 }}>{col.length}</span>
               <span className="spacer" />
-              <button className="btn ghost icon sm" aria-label={`ضيفي في ${STATUS_LABEL[st]}`} onClick={() => openNewTask({ status: st })}><Icon name="plus" size={16} /></button>
+              <button className="btn ghost icon sm" aria-label={g`ضيفي في ${STATUS_LABEL[st]}`} onClick={() => openNewTask({ status: st })}><Icon name="plus" size={16} /></button>
             </div>
             {col.map((t) => {
               const c = companies[t.companyId]

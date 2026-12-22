@@ -13,6 +13,7 @@ export interface User {
   email?: string // used to sign in when sync is on
   waOptIn?: boolean // send my alerts on WhatsApp (needs sync + the madar-whatsapp function)
   waSince?: string // only alerts from this moment on
+  gender?: 'f' | 'm' // how the app speaks to this person, feminine when not set
   initials: string
 }
 
@@ -33,7 +34,10 @@ export interface Company {
   graceMinutes: number
   geofence?: Geofence
   strictGeofence: boolean
-  qrSecret: string
+  /** only without online sync, or before the server keeps it (supabase/sync.sql) */
+  qrSecret?: string
+  /** the clock working hours are read on. Default Africa/Cairo */
+  tz?: string
   sample?: boolean
   /** this company's attendance comes from its own Odoo database (madar-odoo) */
   odooLinked?: boolean
@@ -89,6 +93,8 @@ export interface Task {
   comments: Comment[]
   createdAt: string
   completedAt?: string
+  /** handed in for review: this is when the work was delivered, however long the review takes */
+  submittedAt?: string
   rating?: number // 1..5 quality rating given when the task is done
   ratedBy?: ID
   meetingId?: ID // came out of a meeting's minutes
@@ -130,13 +136,17 @@ export interface AttendanceRecord {
   late: boolean
   /** checked out before the company's end time (minus grace) */
   earlyLeave?: boolean
+  /** the check-out time was typed in afterwards */
+  checkOutFixed?: boolean
+  /** set by the server: the time or the code couldn't be confirmed when it happened */
+  unverified?: 'offline' | 'code'
   plannedTaskIds: ID[]
   note?: string
   /** came from Odoo (hr.attendance id) */
   odooId?: number
 }
 
-/** Approved time off for one person, or a public holiday for a company (no userId) / everyone (no companyId). From Odoo. */
+/** Time off for one person, or a public holiday for a company (no userId) / everyone (no companyId). From Odoo, or asked for in Madar. */
 export interface Leave {
   id: ID
   userId?: ID
@@ -146,6 +156,12 @@ export interface Leave {
   type: string
   holiday?: boolean
   source?: 'odoo' | 'madar'
+  /** requests made in Madar wait for a manager. Nothing here = approved */
+  status?: 'pending' | 'approved' | 'rejected'
+  note?: string
+  at?: string
+  decidedBy?: ID
+  decidedAt?: string
 }
 
 /* ---------- performance (phase 3) ---------- */
@@ -166,6 +182,15 @@ export interface Kpi {
   ownerUnitId?: ID // goal of a division/department/team
   ownerUserId?: ID // personal goal
   weight: number // 1..5, used when averaging achievement
+  /** the period `current` is about: "2026-12", "2026-Q4" or "2026" */
+  periodKey?: string
+  /** when `current` was last entered in this period */
+  valueAt?: string
+  /** a number its owner entered, waiting for a manager */
+  proposed?: number
+  proposedAt?: string
+  /** closed periods. id = periodKey */
+  history?: { id: string; value: number; target: number }[]
 }
 
 export type RatingCriterion = 'quality' | 'speed' | 'teamwork' | 'initiative' | 'discipline'
@@ -212,6 +237,9 @@ export interface Promotion {
   toRole?: Role
   reason: string
   effectiveDate: string // yyyy-mm-dd
+  /** approved, and waiting for its date */
+  pendingApply?: boolean
+  appliedAt?: string
   status: PromotionStatus
   decidedBy?: ID
   decidedAt?: string

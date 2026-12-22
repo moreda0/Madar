@@ -7,9 +7,9 @@
 // count in the monthly commitment score.
 //
 //   {tick: true}                                            Cron, every 10 minutes (supabase/odoo.sql): every connection
-//   {action: 'status'}                                      any member: all connections, last results (never a key)
-//   {action: 'sync', companyId}                             any member: pull now
-//   {action: 'configure', companyId, url, db, login, apiKey, tz?, since?}   owner: test + save, then pull
+//   {action: 'status'}                                      admins: their own companies' connections and last results (never a key)
+//   {action: 'sync', companyId}                             that company's admin: pull now
+//   {action: 'configure', companyId, url, db, login, apiKey, tz?, since?, odooCompanyId?}   owner: test + save, then pull
 //   {action: 'resync', companyId}                           owner: pull the whole history again
 //   {action: 'disconnect', companyId}                       owner: forget the connection (imported days stay)
 //
@@ -32,7 +32,7 @@ const db = () => createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KE
 
 /* ---------- Odoo client ---------- */
 
-interface Cfg { company_id: string; url: string; db: string; login: string; api_key: string; tz: string; cursor: string | null; since: string | null; last_sync: string | null; last_result: Rec | null }
+interface Cfg { company_id: string; url: string; db: string; login: string; api_key: string; tz: string; cursor: string | null; since: string | null; last_sync: string | null; last_result: Rec | null; odoo_company_id: number | null }
 
 class Odoo {
   mode: 'json2' | 'jsonrpc' | null = null
@@ -133,10 +133,23 @@ class Odoo {
 const fromOdoo = (s: string | false | null) => (s ? new Date(s.replace(' ', 'T') + 'Z').toISOString() : undefined)
 const toOdoo = (d: Date) => d.toISOString().slice(0, 19).replace('T', ' ')
 
+/** same content, whatever order the keys come in (the database reorders them) */
+const canon = (v: unknown): string => JSON.stringify(v, (_, x) => (x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x))
+
 /** local wall-clock of an instant in a timezone */
 function local(iso: string, tz: string) {
   const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(new Date(iso)).map((x) => [x.type, x.value]))
   return { date: `${p.year}-${p.month}-${p.day}`, min: Number(p.hour) * 60 + Number(p.minute) }
+}
+/** The shift a check-in belongs to: its day, and minutes from midnight of that day. A shift that ends before it starts finishes the next day */
+function shiftOf(company: Rec, checkIn: string, tz: string) {
+  const start = hm(company.workStart, 540), end = hm(company.workEnd, 1020)
+  const l = local(checkIn, tz)
+  const night = end <= start
+  const fromYesterday = night && l.min < end
+  const day = fromYesterday ? new Date(Date.parse(l.date) - 864e5).toISOString().slice(0, 10) : l.date
+  const mins = (iso: string) => { const x = local(iso, tz); return (Date.parse(x.date) - Date.parse(day)) / 60e3 + x.min }
+  return { day, start, end: night ? end + 1440 : end, mins }
 }
 const hm = (s: string | undefined, d: number) => { const m = /^(\d{1,2}):(\d{2})/.exec(s ?? ''); return m ? Number(m[1]) * 60 + Number(m[2]) : d }
 
@@ -173,8 +186,6 @@ async function allCfgs(): Promise<Cfg[]> {
   return (data ?? []) as Cfg[]
 }
 
-const rid = (p: string) => p + crypto.randomUUID().replace(/-/g, '').slice(0, 10)
-
 /* ---------- the pull: one Odoo database -> one Madar company ---------- */
 
 async function sync(cfg: Cfg, full = false) {
@@ -188,23 +199,27 @@ async function sync(cfg: Cfg, full = false) {
 
   const oCompanies: Rec[] = await odoo.call('res.company', 'search_read', { domain: [], fields: ['name'], context: {} })
   const context = { allowed_company_ids: oCompanies.map((c) => c.id), tz, active_test: false }
-  const employees = await odoo.searchReadAll('hr.employee', [], ['name', 'work_email', 'mobile_phone', 'work_phone', 'company_id'], context)
+  // one Odoo database can hold several companies: only the chosen one feeds this Madar company
+  const only = cfg.odoo_company_id
+  const employees = await odoo.searchReadAll('hr.employee', only ? [['company_id', '=', only]] : [], ['name', 'work_email', 'mobile_phone', 'work_phone', 'company_id'], context)
 
-  const [users, memberships, companies, existingAll, existingLeavesAll] = await Promise.all([
-    load('users'), load('memberships'), load('companies'), load('attendance', `${pre}%`), load('leaves', `${pre}%`),
+  const [users, memberships, companies, units, existing, existingLeaves] = await Promise.all([
+    load('users'), load('memberships'), load('companies'), load('units'), load('attendance', `${pre}%`), load('leaves', `${pre}%`),
   ])
   const company = companies.find((c) => c.id === cid)
   if (!company) throw new Fail('no-company', 404)
-  const existing = existingAll, existingLeaves = existingLeavesAll
 
-  // match people: work email, then phone, then name. People of this company first, then anyone in Madar.
+  // match people of this company: work email, then phone, then name (only when nobody else on either side has it)
   const inCo = new Set(memberships.filter((m) => m.companyId === cid).map((m) => m.userId))
-  const ranked = [...users.filter((u) => inCo.has(u.id)), ...users.filter((u) => !inCo.has(u.id))]
   const byEmail = new Map<string, Rec>(), byPhone = new Map<string, Rec>(), byName = new Map<string, Rec>()
-  for (const u of [...ranked].reverse()) {
+  const count = (names: string[]) => names.reduce((m, n) => m.set(n, (m.get(n) ?? 0) + 1), new Map<string, number>())
+  const team = users.filter((u) => inCo.has(u.id))
+  const here = count(team.map((u) => normName(u.name))), there = count(employees.map((e) => normName(e.name)))
+  for (const u of team) {
     if (u.email) byEmail.set(String(u.email).toLowerCase().trim(), u)
     if (normPhone(u.phone).length >= 9) byPhone.set(normPhone(u.phone).slice(-9), u)
-    byName.set(normName(u.name), u)
+    const n = normName(u.name)
+    if (here.get(n) === 1 && there.get(n) === 1) byName.set(n, u)
   }
   const empUser = new Map<number, Rec>()
   for (const e of employees) {
@@ -219,8 +234,9 @@ async function sync(cfg: Cfg, full = false) {
   const atts = await odoo.searchReadAll('hr.attendance', domain, ['employee_id', 'check_in', 'check_out', 'write_date'], context, 'write_date asc, id asc')
 
   const old = new Map(existing.map((a) => [a.id, a]))
+  const current = new Map(old)
+  const touched = new Set<string>() // only days that changed are judged again, so new working hours don't rewrite old months
   const rows: { kind: string; id: string; data: Rec; deleted: boolean }[] = []
-  const lateNow: Rec[] = []
   let cursor = cfg.cursor ?? ''
   let added = 0, changed = 0
   const grace = Number(company.graceMinutes ?? 0)
@@ -231,16 +247,12 @@ async function sync(cfg: Cfg, full = false) {
     if (!user) continue
     const checkInAt = fromOdoo(a.check_in)!
     const checkOutAt = fromOdoo(a.check_out)
-    const late = local(checkInAt, tz).min > hm(company.workStart, 540) + grace
-    const earlyLeave = !!checkOutAt && local(checkOutAt, tz).min < hm(company.workEnd, 1020) - grace
     const id = `${pre}${a.id}`
     const prev = old.get(id)
-    const data: Rec = { ...(prev ?? {}), id, userId: user.id, companyId: cid, checkInAt, method: 'odoo', late, earlyLeave, plannedTaskIds: prev?.plannedTaskIds ?? [], odooId: a.id }
+    const data: Rec = { ...(prev ?? {}), id, userId: user.id, companyId: cid, checkInAt, method: 'odoo', late: prev?.late ?? false, earlyLeave: prev?.earlyLeave ?? false, plannedTaskIds: prev?.plannedTaskIds ?? [], odooId: a.id }
     if (checkOutAt) data.checkOutAt = checkOutAt; else delete data.checkOutAt
-    if (prev && JSON.stringify(prev) === JSON.stringify(data)) continue
-    rows.push({ kind: 'attendance', id, data, deleted: false })
-    if (prev) changed++
-    else { added++; if (late && Date.now() - Date.parse(checkInAt) < 3 * 3600e3) lateNow.push(data) }
+    current.set(id, data)
+    touched.add(`${user.id} ${shiftOf(company, checkInAt, tz).day}`)
   }
 
   // ---- days deleted in Odoo during the last 40 days
@@ -248,10 +260,30 @@ async function sync(cfg: Cfg, full = false) {
   const liveIds = new Set<number>(await odoo.call('hr.attendance', 'search', { domain: [['check_in', '>=', toOdoo(win)]], context }))
   let removed = 0
   for (const a of existing) {
-    if (Date.parse(a.checkInAt) >= +win && !liveIds.has(Number(a.odooId)) && !rows.some((r) => r.id === a.id)) {
+    if (Date.parse(a.checkInAt) >= +win && !liveIds.has(Number(a.odooId))) {
       rows.push({ kind: 'attendance', id: a.id, data: a, deleted: true })
+      current.delete(a.id)
+      touched.add(`${a.userId} ${shiftOf(company, a.checkInAt, tz).day}`)
       removed++
     }
+  }
+
+  // ---- late and early leave are per day: a break in the middle is neither
+  const days = new Map<string, Rec[]>()
+  for (const a of current.values()) { const k = `${a.userId} ${shiftOf(company, a.checkInAt, tz).day}`; days.set(k, [...(days.get(k) ?? []), a]) }
+  const lateNow: Rec[] = []
+  for (const [day, list] of days) {
+    if (!touched.has(day)) continue
+    list.sort((a, b) => a.checkInAt.localeCompare(b.checkInAt))
+    list.forEach((a, i) => {
+      const s = shiftOf(company, a.checkInAt, tz)
+      const data = { ...a, late: i === 0 && s.mins(a.checkInAt) > s.start + grace, earlyLeave: i === list.length - 1 && !!a.checkOutAt && s.mins(a.checkOutAt) < s.end - grace }
+      const prev = old.get(a.id)
+      if (prev && canon(prev) === canon(data)) return
+      rows.push({ kind: 'attendance', id: a.id, data, deleted: false })
+      if (prev) changed++
+      else { added++; if (data.late && Date.now() - Date.parse(a.checkInAt) < 3 * 3600e3) lateNow.push(data) }
+    })
   }
 
   // ---- approved time off + public holidays (so those days aren't counted as absence)
@@ -266,22 +298,37 @@ async function sync(cfg: Cfg, full = false) {
     }
   } catch (e) { notes.push(e instanceof Fail && e.code === 'no-model' ? 'no-time-off-app' : 'leaves: ' + (e as Error).message) }
   try {
-    const hol = await odoo.searchReadAll('resource.calendar.leaves', [['resource_id', '=', false], ['date_to', '>=', sinceStr]], ['name', 'date_from', 'date_to'], context)
+    const hol = await odoo.searchReadAll('resource.calendar.leaves', [['resource_id', '=', false], ['date_to', '>=', sinceStr], ...(only ? [['company_id', 'in', [false, only]]] : [])], ['name', 'date_from', 'date_to'], context)
     for (const h of hol) leaveRows.push({ id: `${pre}hol_${h.id}`, companyId: cid, from: fromOdoo(h.date_from), to: fromOdoo(h.date_to), type: h.name || 'إجازة رسمية', holiday: true, source: 'odoo' })
   } catch (e) { notes.push('holidays: ' + (e as Error).message) }
   const oldLeaves = new Map(existingLeaves.map((l) => [l.id, l]))
   for (const l of leaveRows) {
     if (!l.from || !l.to) continue
-    if (JSON.stringify(oldLeaves.get(l.id)) !== JSON.stringify(l)) rows.push({ kind: 'leaves', id: l.id, data: l, deleted: false })
+    if (canon(oldLeaves.get(l.id)) !== canon(l)) rows.push({ kind: 'leaves', id: l.id, data: l, deleted: false })
     oldLeaves.delete(l.id)
   }
   for (const l of oldLeaves.values()) if (Date.parse(l.to) >= +since) rows.push({ kind: 'leaves', id: l.id, data: l, deleted: true })
 
-  // ---- tell the company's managers about late arrivals that just happened
+  // ---- tell whoever is responsible about late arrivals that just happened: the person's managers up the tree, or the admins when there are none
+  const leadsOf = (userId: string) => {
+    const mine = memberships.filter((m) => m.companyId === cid)
+    const role = (id: string) => mine.find((m) => m.userId === id)?.role
+    const out = new Set<string>()
+    const seen = new Set<string>()
+    for (let u = units.find((x) => x.id === mine.find((m) => m.userId === userId)?.unitId); u && !seen.has(u.id); u = units.find((x) => x.id === u!.parentId)) {
+      seen.add(u.id)
+      if (u.managerId && role(u.managerId) && role(u.managerId) !== 'employee') out.add(u.managerId)
+      for (const m of mine) if (m.role === 'manager' && m.unitId === u.id) out.add(m.userId)
+      out.delete(userId)
+      if (out.size) return out
+    }
+    for (const m of mine) if (m.role === 'admin' && m.userId !== userId) out.add(m.userId)
+    return out
+  }
   const nameOf = (id: string) => users.find((u) => u.id === id)?.name ?? ''
   for (const a of lateNow) {
-    for (const m of memberships.filter((m) => m.companyId === cid && m.role !== 'employee' && m.userId !== a.userId)) {
-      const n = { id: rid('n_'), userId: m.userId, companyId: cid, kind: 'attendance', title: `${nameOf(a.userId)} سجّل حضور متأخر (أودو)`, body: `${company.short ?? ''} · الساعة ${new Date(a.checkInAt).toLocaleTimeString('ar-EG', { timeZone: tz, hour: 'numeric', minute: '2-digit' })}`, at: new Date().toISOString(), read: false }
+    for (const lead of leadsOf(a.userId)) {
+      const n = { id: `lateodoo:${a.id}:${lead}`, userId: lead, companyId: cid, kind: 'attendance', title: `${nameOf(a.userId)} ${users.find((u) => u.id === a.userId)?.gender === 'f' ? 'سجّلت' : 'سجّل'} حضور متأخر (أودو)`, body: `${company.short ?? ''} · الساعة ${new Date(a.checkInAt).toLocaleTimeString('ar-EG', { timeZone: tz, hour: 'numeric', minute: '2-digit' })}`, at: new Date().toISOString(), read: false }
       rows.push({ kind: 'notifications', id: n.id, data: n, deleted: false })
     }
   }
@@ -294,6 +341,7 @@ async function sync(cfg: Cfg, full = false) {
   const result = {
     at: new Date().toISOString(), mode: odoo.mode, full,
     odooCompanies: oCompanies.map((c) => c.name),
+    odooCompanyList: oCompanies.map((c) => ({ id: c.id, name: c.name })),
     employees: employees.length, matched: empUser.size,
     unmatchedEmployees: employees.filter((e) => !empUser.has(e.id)).map((e) => ({ id: e.id, name: e.name, email: e.work_email || null })).slice(0, 200),
     pulled: atts.length, added, changed, removed, leaves: leaveRows.length, notes,
@@ -304,15 +352,15 @@ async function sync(cfg: Cfg, full = false) {
 
 /* ---------- requests ---------- */
 
-async function who(req: Request): Promise<'owner' | 'member'> {
+/** the caller: the owner, or the companies they are an admin of */
+async function who(req: Request): Promise<{ owner: boolean; companies: string[] }> {
   const sb = createClient(env('SUPABASE_URL'), env('SUPABASE_ANON_KEY'), { global: { headers: { Authorization: req.headers.get('Authorization') ?? '' } } })
-  const [{ data: member }, { data: owner }] = await Promise.all([sb.rpc('is_member'), sb.rpc('is_owner')])
-  if (owner === true) return 'owner'
-  if (member === true) return 'member'
-  throw new Fail('not-member', 403)
+  const [{ data: member }, { data: owner }, { data: companies }] = await Promise.all([sb.rpc('is_member'), sb.rpc('is_owner'), sb.rpc('admin_companies')])
+  if (member !== true) throw new Fail('not-member', 403)
+  return { owner: owner === true, companies: companies ?? [] }
 }
 
-const publicCfg = (c: Cfg) => ({ companyId: c.company_id, url: c.url, db: c.db, login: c.login, tz: c.tz, since: c.since, lastSync: c.last_sync, lastResult: c.last_result })
+const publicCfg = (c: Cfg, owner: boolean) => ({ companyId: c.company_id, url: c.url, ...(owner ? { db: c.db, login: c.login } : {}), odooCompanyId: c.odoo_company_id, tz: c.tz, since: c.since, lastSync: c.last_sync, lastResult: c.last_result })
 
 async function syncSafe(cfg: Cfg, full = false) {
   try { return await sync(cfg, full) } catch (e) {
@@ -335,17 +383,18 @@ async function handle(req: Request) {
     return out
   }
 
-  const role = await who(req)
+  const me = await who(req)
   const action = String(body.action ?? 'status')
-  if (action === 'status') return { connections: (await allCfgs()).map(publicCfg) }
+  if (action === 'status') return { connections: (await allCfgs()).filter((c) => me.owner || me.companies.includes(c.company_id)).map((c) => publicCfg(c, me.owner)) }
 
   const companyId = String(body.companyId ?? '')
   if (!companyId) throw new Fail('missing-company')
+  if (!me.owner && !me.companies.includes(companyId)) throw new Fail('forbidden', 403)
   const need = async () => { const c = await getCfg(companyId); if (!c) throw new Fail('not-configured', 409); return c }
-  const done = async (r: Rec) => ({ ...publicCfg((await getCfg(companyId))!), lastResult: r })
+  const done = async (r: Rec) => ({ ...publicCfg((await getCfg(companyId))!, me.owner), lastResult: r })
 
   if (action === 'sync') return done(await syncSafe(await need()))
-  if (role !== 'owner') throw new Fail('owner-only', 403)
+  if (!me.owner) throw new Fail('owner-only', 403)
 
   if (action === 'configure') {
     const old = await getCfg(companyId)
@@ -360,10 +409,11 @@ async function handle(req: Request) {
       api_key: String(body.apiKey ?? '').trim() || old?.api_key || '',
       tz: String(body.tz ?? old?.tz ?? 'Africa/Cairo'),
       since: /^\d{4}-\d{2}-\d{2}$/.test(String(body.since ?? '')) ? String(body.since) : old?.since ?? null,
+      odoo_company_id: 'odooCompanyId' in body ? Number(body.odooCompanyId) || null : old?.odoo_company_id ?? null,
     }
     if (!next.login || !next.api_key) throw new Fail('missing')
     await new Odoo(next).connect() // throws bad-login / bad-url / need-db
-    const same = !!old && old.url === next.url && old.db === next.db
+    const same = !!old && old.url === next.url && old.db === next.db && old.odoo_company_id === next.odoo_company_id
     const { error } = await db().from('odoo_connections').upsert({ ...next, cursor: same ? old!.cursor : null, updated_at: new Date().toISOString() }, { onConflict: 'company_id' })
     if (error) throw new Fail('save-failed', 500, error.message)
     return done(await syncSafe((await getCfg(companyId))!, !same))

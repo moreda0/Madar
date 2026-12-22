@@ -5,12 +5,13 @@ import { useMe } from '../lib/access'
 import { requestSystemNotifications } from '../lib/reminders'
 import { enablePush, pushState, type PushState } from '../lib/push'
 import { CUSTOM, SOUND_GROUPS, getPicks, hasCustom, playRing, playSound, ringOn, setCustom, setPick, setRingOn, type PickStyle } from '../lib/ring'
-import { initialsOf } from '../lib/utils'
+import { fmtDay, initialsOf } from '../lib/utils'
 import { Avatar } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { useSync } from '../lib/sync'
+import { deletedCompanies, downloadBackup, isOwnerRole, parseBackup, restoreBackup, restoreCompany, useSync, type DeletedCompany } from '../lib/sync'
 import { SyncCard, logoutEverywhere, syncOn } from '../components/Sync'
 import { OdooCard } from '../components/OdooCard'
+import { g } from '../lib/words'
 
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 let deferredInstall: InstallEvent | null = null
@@ -35,9 +36,10 @@ export function Settings() {
   const resetToSample = useStore((s) => s.resetToSample)
   const startFresh = useStore((s) => s.startFresh)
   const toast = useUI((s) => s.toast)
-  const isOwner = useSync((s) => s.role === 'owner' || s.role === 'owner-new')
+  const isOwner = useSync((s) => s.status === 'off' || isOwnerRole(s.role))
   const [name, setName] = useState(me.name)
   const [phone, setPhone] = useState(me.phone ?? '')
+  const [gender, setGender] = useState<'f' | 'm'>(me.gender ?? 'f')
   const [perm, setPerm] = useState<string>(() => ('Notification' in window ? Notification.permission : 'unsupported'))
   const [push, setPush] = useState<PushState | null>(null)
   const [ring, setRing] = useState(ringOn)
@@ -52,15 +54,22 @@ export function Settings() {
     return () => window.removeEventListener('beforeinstallprompt', h)
   }, [])
 
-  const exportData = () => {
-    const s = useStore.getState()
-    const data = { users: s.users, companies: s.companies, units: s.units, memberships: s.memberships, tasks: s.tasks, attendance: s.attendance, exportedAt: new Date().toISOString() }
-    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }))
-    const a = document.createElement('a')
-    a.href = url
-    a.download = `madar-backup-${new Date().toISOString().slice(0, 10)}.json`
-    a.click()
-    setTimeout(() => URL.revokeObjectURL(url), 2000)
+  const eraseAll = async () => {
+    if (!(await ask(syncOn() ? 'نمسح كل البيانات من عند الفريق كله ونبدأ من الصفر؟ هننزل نسخة احتياطية على جهازك الأول.' : 'نمسح كل حاجة ونبدأ من الصفر؟ هننزل نسخة احتياطية الأول.', 'امسح كل حاجة'))) return
+    downloadBackup()
+    startFresh()
+    toast({ title: g('بدأنا من الصفر، ضيفي أول شركة من الهيكل'), body: 'النسخة الاحتياطية نزلت على جهازك', tone: 'ok' })
+  }
+
+  const [restoring, setRestoring] = useState(false)
+  const restore = async (f: File) => {
+    const b = parseBackup(await f.text())
+    if (!b) return toast({ title: 'الملف ده مش نسخة احتياطية من مدار', tone: 'warn' })
+    if (!(await ask(`نرجّع ${b.count} سجل من النسخة${b.at ? ` بتاعة ${fmtDay(b.at)}` : ''}؟ اللي في النسخة هيرجع زي ما كان وقتها، واللي اتضاف بعدها هيفضل موجود.`))) return
+    setRestoring(true)
+    const err = await restoreBackup(b.data)
+    setRestoring(false)
+    toast(err ? { title: 'النسخة مرجعتش كلها', body: err, tone: 'warn' } : { title: 'النسخة رجعت', tone: 'ok' })
   }
 
   return (
@@ -75,7 +84,7 @@ export function Settings() {
         style={{ gap: 14 }}
         onSubmit={(e) => {
           e.preventDefault()
-          updateUser(me.id, { name: name.trim() || me.name, phone: phone.trim() || undefined, initials: initialsOf(name.trim() || me.name) })
+          updateUser(me.id, { name: name.trim() || me.name, phone: phone.trim() || undefined, gender, initials: initialsOf(name.trim() || me.name) })
           toast({ title: 'اتحفظ', tone: 'ok' })
         }}
       >
@@ -83,8 +92,14 @@ export function Settings() {
         <label className="field"><span>الاسم</span><input className="input" value={name} onChange={(e) => setName(e.target.value)} /></label>
         {me.email && <div className="field"><span>الإيميل</span><div className="num" dir="ltr" style={{ textAlign: 'start' }}>{me.email}</div></div>}
         <label className="field"><span>رقم الموبايل (للواتساب)</span><input className="input num" dir="ltr" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+20 1xx xxx xxxx" /></label>
+        <div className="field"><span>مدار يكلمك بصيغة</span>
+          <div className="seg" role="group" aria-label="صيغة الكلام" style={{ alignSelf: 'flex-start' }}>
+            <button type="button" className={gender === 'f' ? 'on' : ''} aria-pressed={gender === 'f'} onClick={() => setGender('f')}>{g('المؤنث (سجّلي، ضيفي)')}</button>
+            <button type="button" className={gender === 'm' ? 'on' : ''} aria-pressed={gender === 'm'} onClick={() => setGender('m')}>المذكر (سجّل، ضيف)</button>
+          </div>
+        </div>
         <div className="row">
-          <button className="btn primary">احفظي</button>
+          <button className="btn primary">{g('احفظي')}</button>
           <span className="spacer" />
           <button type="button" className="btn ghost" onClick={logoutEverywhere}><Icon name="logout" size={18} /> خروج</button>
         </div>
@@ -95,13 +110,13 @@ export function Settings() {
         <div className="row wrap">
           <Icon name="install" />
           <div style={{ flex: 1, minWidth: 180 }}>
-            <div style={{ fontWeight: 600 }}>نزّلي مدار كتطبيق</div>
+            <div style={{ fontWeight: 600 }}>{g('نزّلي مدار كتطبيق')}</div>
             <div className="soft" style={{ fontSize: 13 }}>
-              {standalone ? 'مدار متثبت على الجهاز ده' : isIOS ? 'في سفاري: زرار المشاركة ← "إضافة إلى الشاشة الرئيسية"' : canInstall ? 'هيظهر في الشاشة الرئيسية زي أي تطبيق' : 'من قايمة المتصفح اختاري "تثبيت التطبيق" أو "Add to Home screen"'}
+              {standalone ? 'مدار متثبت على الجهاز ده' : isIOS ? 'في سفاري: زرار المشاركة ← "إضافة إلى الشاشة الرئيسية"' : canInstall ? 'هيظهر في الشاشة الرئيسية زي أي تطبيق' : g('من قايمة المتصفح اختاري "تثبيت التطبيق" أو "Add to Home screen"')}
             </div>
           </div>
           {canInstall && !standalone && (
-            <button className="btn primary" onClick={async () => { await deferredInstall?.prompt(); deferredInstall = null; setCanInstall(false) }}>ثبّتي</button>
+            <button className="btn primary" onClick={async () => { await deferredInstall?.prompt(); deferredInstall = null; setCanInstall(false) }}>{g('ثبّتي')}</button>
           )}
         </div>
         <div className="divider" style={{ margin: 0 }} />
@@ -111,7 +126,7 @@ export function Settings() {
             <div style={{ fontWeight: 600 }}>إشعارات الجهاز</div>
             <div className="soft" style={{ fontSize: 13 }}>{perm === 'granted' ? 'شغالة' : perm === 'denied' ? 'مقفولة من إعدادات المتصفح' : perm === 'unsupported' ? 'المتصفح ده مش بيدعمها' : 'مش متفعلة'}</div>
           </div>
-          {perm === 'default' && <button className="btn" onClick={async () => setPerm(await requestSystemNotifications())}>فعّلي</button>}
+          {perm === 'default' && <button className="btn" onClick={async () => setPerm(await requestSystemNotifications())}>{g('فعّلي')}</button>}
         </div>
         {push && push !== 'needs-sync' && (
           <div className="row wrap">
@@ -120,17 +135,17 @@ export function Settings() {
               <div style={{ fontWeight: 600 }}>الإشعارات والتطبيق مقفول</div>
               <div className="soft" style={{ fontSize: 13 }}>
                 {push === 'on' ? 'شغالة على الجهاز ده: المهام الجديدة والتذكيرات توصلك حتى لو مدار مقفول'
-                  : push === 'needs-install' ? 'على الآيفون: ثبّتي مدار على الشاشة الرئيسية الأول (فوق)، وافتحيه من هناك وارجعي هنا'
-                  : push === 'denied' ? 'الإشعارات مقفولة لمدار من إعدادات المتصفح أو الموبايل، افتحيها من هناك'
-                  : push === 'unsupported' ? 'المتصفح ده مش بيدعمها، جربي Chrome' : 'مش متفعلة على الجهاز ده'}
+                  : push === 'needs-install' ? g('على الآيفون: ثبّتي مدار على الشاشة الرئيسية الأول (فوق)، وافتحيه من هناك وارجعي هنا')
+                  : push === 'denied' ? g('الإشعارات مقفولة لمدار من إعدادات المتصفح أو الموبايل، افتحيها من هناك')
+                  : push === 'unsupported' ? g('المتصفح ده مش بيدعمها، جربي Chrome') : 'مش متفعلة على الجهاز ده'}
               </div>
             </div>
             {push === 'off' && (
               <button className="btn primary" onClick={async () => {
                 const st = await enablePush()
                 setPush(st); setPerm('Notification' in window ? Notification.permission : 'unsupported')
-                toast(st === 'on' ? { title: 'تمام، الإشعارات هتوصلك والتطبيق مقفول', tone: 'ok' } : { title: 'مقدرناش نفعّلها', body: 'اسمحي بالإشعارات لمدار وجربي تاني', tone: 'warn' })
-              }}>فعّلي</button>
+                toast(st === 'on' ? { title: 'تمام، الإشعارات هتوصلك والتطبيق مقفول', tone: 'ok' } : { title: 'مقدرناش نفعّلها', body: g('اسمحي بالإشعارات لمدار وجربي تاني'), tone: 'warn' })
+              }}>{g('فعّلي')}</button>
             )}
           </div>
         )}
@@ -139,7 +154,7 @@ export function Settings() {
           <Icon name="sparkle" />
           <div style={{ flex: 1, minWidth: 180 }}>
             <div style={{ fontWeight: 600 }}>رنة مدار</div>
-            <div className="soft" style={{ fontSize: 13 }}>اختاري صوت لكل نوع إشعار، أو ارفعي صوت من عندك. الرنة بتتكرر ٥ مرات، ودوسة على أي حاجة تسكّتها</div>
+            <div className="soft" style={{ fontSize: 13 }}>{g('اختاري صوت لكل نوع إشعار، أو ارفعي صوت من عندك. الرنة بتتكرر ٥ مرات، ودوسة على أي حاجة تسكّتها')}</div>
           </div>
           <label className="row" style={{ gap: 8, cursor: 'pointer' }}>
             <input type="checkbox" checked={ring} onChange={(e) => { setRingOn(e.target.checked); setRing(e.target.checked); if (e.target.checked) playRing('assigned', true) }} style={{ width: 20, height: 20, accentColor: 'var(--cyan)' }} />
@@ -166,42 +181,72 @@ export function Settings() {
         ) : (
           <>
             <p className="soft" style={{ margin: 0, fontSize: 14 }}>
-              التذكيرات والمتأخر والمهام الجديدة توصلك واتساب حتى لو مدار مقفول، وتردي من هناك: "خلصت" أو "فكّريني بعد ساعة"، أو ابعتي "مهامي".
+              {g('التذكيرات والمتأخر والمهام الجديدة توصلك واتساب حتى لو مدار مقفول، وتردي من هناك: "خلصت" أو "فكّريني بعد ساعة"، أو ابعتي "مهامي".')}
             </p>
-            {!me.phone && <p style={{ margin: 0, color: 'var(--amber)', fontSize: 14 }}>اكتبي رقم موبايلك فوق واحفظي الأول.</p>}
+            {!me.phone && <p style={{ margin: 0, color: 'var(--amber)', fontSize: 14 }}>{g('اكتبي رقم موبايلك فوق واحفظي الأول.')}</p>}
             <label className="row" style={{ gap: 10, cursor: me.phone ? 'pointer' : 'not-allowed', opacity: me.phone ? 1 : 0.5 }}>
               <input type="checkbox" disabled={!me.phone} checked={!!me.phone && me.waOptIn !== false} onChange={(e) => { updateUser(me.id, { waOptIn: e.target.checked, waSince: e.target.checked ? new Date().toISOString() : me.waSince }); toast({ title: e.target.checked ? 'هتوصلك التنبيهات على واتساب' : 'وقفنا تنبيهات واتساب', tone: 'ok' }) }} style={{ width: 20, height: 20, accentColor: 'var(--green)' }} />
-              <span style={{ fontWeight: 600 }}>ابعتيلي التنبيهات على واتساب</span>
+              <span style={{ fontWeight: 600 }}>{g('ابعتيلي التنبيهات على واتساب')}</span>
             </label>
           </>
         )}
       </div>
 
-      <div className="card stack" style={{ gap: 12 }}>
+      {isOwner && <div className="card stack" style={{ gap: 12 }}>
         <h2>البيانات</h2>
         <p className="soft" style={{ margin: 0, fontSize: 14 }}>
-          {syncOn() ? 'أي مسح هنا بيتمسح من عند الفريق كله كمان.' : 'النسخة دي بتحفظ كل حاجة على الجهاز ده بس. الشركات والأسماء اللي موجودة دلوقتي أمثلة عشان تجربي.'}
+          {syncOn() ? g('القسم ده بيظهر لصاحب مدار بس. النسخة الاحتياطية فيها بيانات الفريق كله، فاحفظيها في مكان آمن.') : g('النسخة دي بتحفظ كل حاجة على الجهاز ده بس. الشركات والأسماء اللي موجودة دلوقتي أمثلة عشان تجربي.')}
         </p>
         <div className="row wrap">
-          <button className="btn" onClick={exportData}><Icon name="download" size={18} /> نزّلي نسخة احتياطية</button>
-          {!syncOn() && <button className="btn" onClick={async () => (await ask('نرجّع بيانات التجربة؟ أي تعديل هيتمسح.')) && (resetToSample(), toast({ title: 'رجعت بيانات التجربة', tone: 'ok' }))}><Icon name="refresh" size={18} /> رجّعي بيانات التجربة</button>}
-          {(!syncOn() || isOwner) && <button className="btn danger" onClick={async () => (await ask(syncOn() ? 'نمسح كل البيانات من عند الفريق كله ونبدأ من الصفر؟ مفيش رجوع.' : 'نمسح كل الأمثلة ونبدأ من الصفر؟')) && (startFresh(), toast({ title: 'بدأنا من الصفر، ضيفي أول شركة من الهيكل', tone: 'ok' }))}><Icon name="trash" size={18} /> ابدئي من الصفر</button>}
+          <button className="btn" onClick={downloadBackup}><Icon name="download" size={18} />{g(' نزّلي نسخة احتياطية')}</button>
+          <label className="btn" style={{ cursor: 'pointer' }}><Icon name="upload" size={18} /> {restoring ? 'بنرجّعها…' : g('رجّعي نسخة')}
+            <input type="file" accept="application/json,.json" hidden disabled={restoring} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) restore(f) }} />
+          </label>
+          {!syncOn() && <button className="btn" onClick={async () => (await ask('نرجّع بيانات التجربة؟ أي تعديل هيتمسح.')) && (resetToSample(), toast({ title: 'رجعت بيانات التجربة', tone: 'ok' }))}><Icon name="refresh" size={18} />{g(' رجّعي بيانات التجربة')}</button>}
+          <button className="btn danger" onClick={eraseAll}><Icon name="trash" size={18} />{g(' ابدئي من الصفر')}</button>
         </div>
-      </div>
+        <DeletedCompanies />
+      </div>}
 
       <div className="card stack" style={{ gap: 12 }}>
-        <h2>اللي جاي في مدار</h2>
+        <h2>اللي في مدار، واللي جاي</h2>
         {ROADMAP.map((r) => (
           <div key={r.t} className="row" style={{ alignItems: 'flex-start' }}>
             <span className="cdot" style={{ marginTop: 8, background: r.on ? 'var(--green)' : 'var(--line-2)', boxShadow: r.on ? '0 0 8px var(--green)' : 'none' }} />
             <div>
               <div style={{ fontWeight: 600 }}>{r.t}</div>
-              <div className="soft" style={{ fontSize: 13 }}>{r.d}</div>
+              <div className="soft" style={{ fontSize: 13 }}>{g(r.d)}</div>
             </div>
           </div>
         ))}
       </div>
     </div>
+  )
+}
+
+/** Removed companies stay on the server and can come back with everything in them */
+function DeletedCompanies() {
+  const toast = useUI((s) => s.toast)
+  const status = useSync((s) => s.status)
+  const [list, setList] = useState<DeletedCompany[]>([])
+  useEffect(() => { if (status === 'synced') deletedCompanies().then(setList) }, [status])
+  if (!list.length) return null
+  return (
+    <details>
+      <summary style={{ cursor: 'pointer' }}>شركات اتمسحت ({list.length})</summary>
+      <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+        {list.map((c) => (
+          <div key={c.id} className="row">
+            <span style={{ flex: 1 }}>{c.name} <span className="muted" style={{ fontSize: 12 }}>{fmtDay(c.deleted_at)}</span></span>
+            <button className="btn sm" onClick={async () => {
+              const ok = await restoreCompany(c.id)
+              if (ok) setList((xs) => xs.filter((x) => x.id !== c.id))
+              toast(ok ? { title: `${c.name} رجعت بكل اللي فيها`, tone: 'ok' } : { title: 'مقدرناش نرجعها', tone: 'warn' })
+            }}>{g('رجّعيها')}</button>
+          </div>
+        ))}
+      </div>
+    </details>
   )
 }
 
@@ -219,11 +264,11 @@ function RingPicker({ style, label }: { style: PickStyle; label: string }) {
             {g.sounds.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </optgroup>
         ))}
-        {custom && <optgroup label="من عندك"><option value={CUSTOM}>الصوت اللي رفعتيه</option></optgroup>}
+        {custom && <optgroup label="من عندك"><option value={CUSTOM}>{g('الصوت اللي رفعتيه')}</option></optgroup>}
       </select>
-      <button className="btn sm" onClick={() => playSound(pick, style)} aria-label={`اسمعي صوت ${label}`}>▶ اسمعي</button>
+      <button className="btn sm" onClick={() => playSound(pick, style)} aria-label={g`اسمعي صوت ${label}`}>{g('▶ اسمعي')}</button>
       <label className="btn sm" style={{ cursor: 'pointer' }}>
-        ارفعي صوت
+        {g('ارفعي صوت')}
         <input type="file" accept="audio/*" hidden onChange={async (e) => {
           const f = e.target.files?.[0]; e.target.value = ''
           if (!f) return

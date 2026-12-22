@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { Link } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { useCompanyMap } from '../lib/access'
 import { requestSystemNotifications } from '../lib/reminders'
@@ -6,6 +7,8 @@ import type { NotificationKind } from '../lib/types'
 import { fmtShortDate, fmtTime, isToday, ink } from '../lib/utils'
 import { Empty } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { syncOn } from '../components/Sync'
+import { g } from '../lib/words'
 
 const KIND: Record<NotificationKind, { icon: string; color: string; label: string }> = {
   assigned: { icon: 'user', color: '#8B4CA8', label: 'تكليف' },
@@ -21,6 +24,7 @@ const KIND: Record<NotificationKind, { icon: string; color: string; label: strin
 
 export function Notifications() {
   const me = useStore((s) => s.currentUserId)!
+  const waReady = useStore((s) => { const u = s.users.find((x) => x.id === s.currentUserId); return !!u?.phone && u.waOptIn !== false })
   const all = useStore((s) => s.notifications)
   const markRead = useStore((s) => s.markRead)
   const markAllRead = useStore((s) => s.markAllRead)
@@ -46,15 +50,15 @@ export function Notifications() {
           <button className={onlyUnread ? 'on' : ''} onClick={() => setOnlyUnread(true)}>اللي ما اتقراش</button>
         </div>
         <span className="spacer" />
-        <button className="btn sm" onClick={() => markAllRead(me)}><Icon name="check" size={16} /> علّمي الكل مقروء</button>
-        <button className="btn ghost sm" onClick={() => clearRead(me)}>امسحي المقروء</button>
+        <button className="btn sm" onClick={() => markAllRead(me)}><Icon name="check" size={16} />{g(' علّمي الكل مقروء')}</button>
+        <button className="btn ghost sm" onClick={() => clearRead(me)}>{g('امسحي المقروء')}</button>
       </div>
 
       {perm !== 'granted' && perm !== 'unsupported' && (
         <div className="card glow row wrap" style={{ gap: 14 }}>
           <Icon name="bell" size={28} style={{ color: 'var(--cyan-2)' }} />
           <div style={{ flex: 1, minWidth: 200 }}>
-            <div style={{ fontWeight: 600 }}>فعّلي إشعارات الجهاز</div>
+            <div style={{ fontWeight: 600 }}>{g('فعّلي إشعارات الجهاز')}</div>
             <div className="soft" style={{ fontSize: 13 }}>عشان التذكيرات توصلك حتى لو التطبيق مش قدامك.</div>
           </div>
           <button
@@ -63,15 +67,15 @@ export function Notifications() {
               const p = await requestSystemNotifications()
               setPerm(p)
               if (p === 'granted') toast({ title: 'تمام، الإشعارات اتفعلت', tone: 'ok' })
-              else if (p === 'denied') toast({ title: 'الإشعارات مقفولة من المتصفح', body: 'تقدري تفتحيها من إعدادات الموقع', tone: 'warn' })
+              else if (p === 'denied') toast({ title: 'الإشعارات مقفولة من المتصفح', body: g('تقدري تفتحيها من إعدادات الموقع'), tone: 'warn' })
             }}
           >
-            فعّلي
+            {g('فعّلي')}
           </button>
         </div>
       )}
 
-      {list.length === 0 && <div className="card"><Empty icon="bell" title={onlyUnread ? 'قريتي كل حاجة' : 'مفيش تنبيهات'} /></div>}
+      {list.length === 0 && <div className="card"><Empty icon="bell" title={onlyUnread ? g('قريتي كل حاجة') : 'مفيش تنبيهات'} /></div>}
       {[{ t: 'النهارده', items: today }, { t: 'قبل كده', items: earlier }].map((g) =>
         g.items.length ? (
           <section key={g.t} className="stack">
@@ -109,14 +113,16 @@ export function Notifications() {
         ) : null,
       )}
 
-      <div className="card row wrap" style={{ gap: 14, borderStyle: 'dashed' }}>
-        <Icon name="whatsapp" size={28} style={{ color: '#15803D' }} />
-        <div style={{ flex: 1, minWidth: 200 }}>
-          <div style={{ fontWeight: 600 }}>التنبيهات على واتساب (رايح جاي)</div>
-          <div className="soft" style={{ fontSize: 13 }}>جاية في المرحلة الجاية: التنبيه يوصلك واتساب بأزرار، وردك هناك يحدّث المهمة هنا.</div>
-        </div>
-        <span className="pill" style={{ background: 'rgba(21,128,61,.10)', color: '#166534' }}>قريباً</span>
-      </div>
+      {syncOn() && !waReady && (
+        <Link to="/settings" className="card row wrap" style={{ gap: 14, color: 'inherit' }}>
+          <Icon name="whatsapp" size={28} style={{ color: 'var(--green)' }} />
+          <div style={{ flex: 1, minWidth: 200 }}>
+            <div style={{ fontWeight: 600 }}>التنبيهات على واتساب</div>
+            <div className="soft" style={{ fontSize: 13 }}>{g('اكتبي رقمك وفعّليها من الإعدادات، والتنبيه يوصلك بأزرار، وردك هناك يحدّث المهمة هنا.')}</div>
+          </div>
+          <Icon name="chevron" size={18} className="muted" />
+        </Link>
+      )}
     </div>
   )
 }

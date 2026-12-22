@@ -1,16 +1,18 @@
-import { useEffect } from 'react'
+import { Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { useMe, useMyCompanies } from '../lib/access'
-import { Avatar, CompanyChips, ConfirmDialog, Toasts, useUnreadCount } from './ui'
-import { SyncDot, logoutEverywhere } from './Sync'
+import { Avatar, CompanyChips, ConfirmDialog, Overlay, Toasts, useUnreadCount } from './ui'
+import { SyncDot, logoutEverywhere, syncOn } from './Sync'
 import { Icon } from './Icon'
 import { TaskDrawer } from './TaskDrawer'
 import { NewTaskModal } from './TaskForm'
 import { useReminderEngine } from '../lib/reminders'
 import { enablePush } from '../lib/push'
+import { useStorageProblem } from '../lib/storage'
 import { useSync } from '../lib/sync'
 import { ROLE_LABEL } from '../lib/utils'
+import { g } from '../lib/words'
 
 const NAV = [
   { to: '/', label: 'اليوم', icon: 'today', end: true },
@@ -23,6 +25,9 @@ const NAV = [
   { to: '/org', label: 'الهيكل التنظيمي', short: 'الهيكل', icon: 'org' },
   { to: '/settings', label: 'الإعدادات', icon: 'settings' },
 ]
+
+/** the phone's bottom bar; the rest is under "المزيد" */
+const TABS = ['/', '/tasks', '/attendance', '/notifications']
 
 const TITLES: Record<string, string> = {
   '/': 'اليوم',
@@ -50,12 +55,20 @@ export function Layout() {
   // once signed in, keep this device's closed-app notifications registered (never prompts)
   const signedIn = useSync((s) => s.status === 'synced' || s.status === 'saving')
   useEffect(() => { if (signedIn) enablePush(true) }, [signedIn])
+  useEffect(() => {
+    if (!me?.id) return
+    useStore.getState().pruneAlerts(me.id)
+    if (!syncOn()) useStore.getState().applyDuePromotions(me.id) // online, the server does it
+  }, [me?.id])
   const linkedTask = new URLSearchParams(loc.search).get('t')
   useEffect(() => {
     if (!linkedTask) return
     useUI.getState().openTask(linkedTask)
     nav(loc.pathname, { replace: true })
   }, [linkedTask, loc.pathname, nav])
+  const [more, setMore] = useState(false)
+  const saveFailed = useStorageProblem((s) => s.failed)
+  const moreLinks = NAV.filter((n) => !TABS.includes(n.to))
   const myRoles = memberships.filter((m) => m.userId === me?.id)
   const topRole = myRoles.some((m) => m.role === 'admin') ? 'admin' : myRoles.some((m) => m.role === 'manager') ? 'manager' : 'employee'
 
@@ -100,7 +113,7 @@ export function Layout() {
       <div className="main">
         <header className="topbar">
           <h1 style={{ fontSize: 20, whiteSpace: 'nowrap' }} className="topbar-title">{TITLES[loc.pathname] ?? 'مدار'}</h1>
-          <div style={{ flex: 1, minWidth: 0, display: 'flex', justifyContent: 'flex-end' }}>
+          <div className="topbar-chips">
             <CompanyChips />
           </div>
           {loc.pathname !== '/assistant' && (
@@ -113,24 +126,46 @@ export function Layout() {
             <Avatar user={me} size="sm" />
           </NavLink>
         </header>
-        <main className="content">
-          <Outlet />
+        <main className={`content ${loc.pathname === '/' || loc.pathname === '/tasks' ? 'with-fab' : ''}`}>
+          {saveFailed && (
+            <div className="card row" role="alert" style={{ borderColor: 'var(--rose)', marginBottom: 16 }}>
+              <Icon name="alert" style={{ color: 'var(--rose)' }} />
+              <span>{g('الجهاز مش راضي يحفظ البيانات (المساحة خلصانة أو المتصفح في وضع خاص). فضّي مساحة قبل ما تقفلي مدار، عشان مفيش حاجة تضيع.')}</span>
+            </div>
+          )}
+          <Suspense fallback={null}><Outlet /></Suspense>
         </main>
       </div>
 
-      {loc.pathname !== '/assistant' && <button className="fab" onClick={() => openNewTask()} aria-label="مهمة جديدة" title="مهمة جديدة">
+      {(loc.pathname === '/' || loc.pathname === '/tasks') && <button className="fab" onClick={() => openNewTask()} aria-label="مهمة جديدة" title="مهمة جديدة">
         <Icon name="plus" size={26} stroke={2.4} />
       </button>}
 
       <nav className="bottom-nav" aria-label="التنقل">
-        {NAV.filter((n) => n.to !== '/settings' && n.to !== '/org' && n.to !== '/assistant').map((n) => (
+        {NAV.filter((n) => TABS.includes(n.to)).map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => (isActive ? 'active' : '')}>
             <Icon name={n.icon} size={22} />
             {n.short ?? n.label}
             {n.to === '/notifications' && unread > 0 && <span className="dot" />}
           </NavLink>
         ))}
+        <button className={moreLinks.some((n) => n.to === loc.pathname) ? 'active' : ''} onClick={() => setMore(true)} aria-haspopup="dialog">
+          <Icon name="list" size={22} />
+          المزيد
+        </button>
       </nav>
+      {more && (
+        <Overlay onClose={() => setMore(false)} label="المزيد">
+          <div className="grid" style={{ gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10 }}>
+            {moreLinks.map((n) => (
+              <NavLink key={n.to} to={n.to} className="card row" style={{ color: 'inherit', gap: 10, padding: 16 }} onClick={() => setMore(false)}>
+                <Icon name={n.icon} />{n.label}
+              </NavLink>
+            ))}
+          </div>
+          <button className="btn ghost" style={{ marginTop: 14 }} onClick={() => { setMore(false); logoutEverywhere() }}><Icon name="logout" size={18} /> خروج</button>
+        </Overlay>
+      )}
 
       <TaskDrawer key={openTaskId ?? 'none'} />
       <NewTaskModal />

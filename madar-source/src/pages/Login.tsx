@@ -4,6 +4,7 @@ import { initialsOf, ROLE_LABEL } from '../lib/utils'
 import { Avatar } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { SyncLoginForm, syncOn } from '../components/Sync'
+import { g } from '../lib/words'
 
 export function Login() {
   const users = useStore((s) => s.users)
@@ -33,9 +34,9 @@ export function Login() {
 
         {syncOn() ? <SyncLoginForm /> : <>
         <div className="card stack" style={{ gap: 12 }}>
-          <h2>ادخلي باسم</h2>
+          <h2>{g('ادخلي باسم')}</h2>
           <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-            نسخة تجريبية: البيانات محفوظة على الجهاز ده. اختاري شخص عشان تشوفي التطبيق من عينه (مدير عام، مدير، موظف).
+            {g('نسخة تجريبية: البيانات محفوظة على الجهاز ده. اختاري شخص عشان تشوفي التطبيق من عينه (مدير عام، مدير، موظف).')}
           </p>
           {users.map((u) => (
             <button key={u.id} className="user-pick" onClick={() => login(u.id)}>
@@ -59,10 +60,10 @@ export function Login() {
             login(id)
           }}
         >
-          <h3>أو اعملي حساب جديد</h3>
+          <h3>{g('أو اعملي حساب جديد')}</h3>
           <div className="row">
             <input className="input" value={name} onChange={(e) => setName(e.target.value)} placeholder="اسمك" aria-label="الاسم" />
-            <button className="btn primary" disabled={!name.trim()}>ابدئي</button>
+            <button className="btn primary" disabled={!name.trim()}>{g('ابدئي')}</button>
           </div>
         </form>
         </>}

@@ -1,0 +1,14 @@
+[
+ {"name":"different fields","cur":{"a":1,"b":2},"base":{"a":0,"b":2},"mine":{"a":0,"b":3},"out":{"a":1,"b":3}},
+ {"name":"same field: mine wins","cur":{"a":1},"base":{"a":0},"mine":{"a":2},"out":{"a":2}},
+ {"name":"removed field","cur":{"a":1,"b":2,"c":3},"base":{"a":1,"b":2},"mine":{"a":1},"out":{"a":1,"c":3}},
+ {"name":"field I never knew stays","cur":{"a":1,"n":9},"base":{"a":1},"mine":{"a":2},"out":{"a":2,"n":9}},
+ {"name":"two comments at once","cur":{"c":[{"id":"1","t":"x"},{"id":"2","t":"y"}]},"base":{"c":[{"id":"1","t":"x"}]},"mine":{"c":[{"id":"1","t":"x"},{"id":"3","t":"z"}]},"out":{"c":[{"id":"1","t":"x"},{"id":"2","t":"y"},{"id":"3","t":"z"}]}},
+ {"name":"two subtasks ticked at once","cur":{"s":[{"id":"1","d":true},{"id":"2","d":false}]},"base":{"s":[{"id":"1","d":false},{"id":"2","d":false}]},"mine":{"s":[{"id":"1","d":false},{"id":"2","d":true}]},"out":{"s":[{"id":"1","d":true},{"id":"2","d":true}]}},
+ {"name":"I removed one, they added one","cur":{"s":[{"id":"1"},{"id":"2"},{"id":"3"}]},"base":{"s":[{"id":"1"},{"id":"2"}]},"mine":{"s":[{"id":"2"}]},"out":{"s":[{"id":"2"},{"id":"3"}]}},
+ {"name":"they removed what I had","cur":{"s":[{"id":"2"}]},"base":{"s":[{"id":"1"},{"id":"2"}]},"mine":{"s":[{"id":"1"},{"id":"2"},{"id":"9"}]},"out":{"s":[{"id":"2"},{"id":"9"}]}},
+ {"name":"plain lists are one value","cur":{"d":[1,2,3]},"base":{"d":[1,2]},"mine":{"d":[2]},"out":{"d":[2]}},
+ {"name":"nested object","cur":{"g":{"lat":1,"r":150}},"base":{"g":{"lat":1,"r":100}},"mine":{"g":{"lat":5,"r":100}},"out":{"g":{"lat":5,"r":150}}},
+ {"name":"nothing changed here","cur":{"a":5},"base":{"a":1},"mine":{"a":1},"out":{"a":5}},
+ {"name":"sent twice","cur":{"c":[{"id":"1"},{"id":"3"}]},"base":{"c":[{"id":"1"}]},"mine":{"c":[{"id":"1"},{"id":"3"}]},"out":{"c":[{"id":"1"},{"id":"3"}]}}
+]

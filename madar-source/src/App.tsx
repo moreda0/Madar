@@ -1,18 +1,23 @@
+import { lazy } from 'react'
 import { HashRouter, MemoryRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { useMe } from './lib/access'
 import { Layout } from './components/Layout'
 import { Login } from './pages/Login'
 import { Today } from './pages/Today'
 import { Tasks } from './pages/Tasks'
-import { Attendance } from './pages/Attendance'
-import { Notifications } from './pages/Notifications'
-import { Org } from './pages/Org'
-import { Settings } from './pages/Settings'
-import { Performance } from './pages/Performance'
-import { Assistant } from './pages/Assistant'
-import { Meetings } from './pages/Meetings'
-import { FirstUpload, syncOn } from './components/Sync'
-import { useSync } from './lib/sync'
+import { FirstUpload, NewPassword, syncOn } from './components/Sync'
+import { ErrorBoundary } from './components/ErrorBoundary'
+import { isBlocked, useSync } from './lib/sync'
+import { setReader } from './lib/words'
+
+// the first two screens come with the app; the rest load when opened (and the service worker keeps them)
+const Attendance = lazy(() => import('./pages/Attendance').then((m) => ({ default: m.Attendance })))
+const Notifications = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.Notifications })))
+const Org = lazy(() => import('./pages/Org').then((m) => ({ default: m.Org })))
+const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
+const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
+const Assistant = lazy(() => import('./pages/Assistant').then((m) => ({ default: m.Assistant })))
+const Meetings = lazy(() => import('./pages/Meetings').then((m) => ({ default: m.Meetings })))
 
 // The shareable single-file preview keeps routes in memory (its host owns the URL hash)
 const Router = import.meta.env.VITE_SINGLEFILE ? MemoryRouter : HashRouter
@@ -20,10 +25,14 @@ const Router = import.meta.env.VITE_SINGLEFILE ? MemoryRouter : HashRouter
 export default function App() {
   const me = useMe()
   const sync = useSync()
+  setReader(me)
+  if (syncOn() && sync.recovery) return <NewPassword />
   if (syncOn() && sync.needsFirstUpload) return <FirstUpload />
-  if (!me || (syncOn() && (sync.status === 'signed-out' || sync.role === 'not-invited'))) return <Login />
+  if (!me || (syncOn() && (sync.status === 'signed-out' || isBlocked(sync.role)))) return <Login />
   return (
-    <Router>
+    <ErrorBoundary>
+    {/* a different way of speaking redraws every text */}
+    <Router key={me.gender ?? 'f'}>
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Today />} />
@@ -39,5 +48,6 @@ export default function App() {
         </Route>
       </Routes>
     </Router>
+    </ErrorBoundary>
   )
 }

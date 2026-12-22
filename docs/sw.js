@@ -1,9 +1,16 @@
 // مدار service worker: app shell cache so it opens offline, push notifications, notification clicks.
-const CACHE = 'madar-v24'
+const CACHE = 'madar-v25'
 
 self.addEventListener('install', (e) => {
-  e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', ...['body', 'head', 'larm', 'rarm'].map((n) => `./mascot/${n}.webp`), './mascot/icon.png', ...['crystal', 'kalimba', 'urgent'].map((n) => `./sounds/lib/${n}.mp3`)])))
-  self.skipWaiting()
+  e.waitUntil((async () => {
+    const c = await caches.open(CACHE)
+    // every page's code, so screens never opened before work offline too (written by the build)
+    const built = await fetch('./assets.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => [])
+    const files = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', ...['crystal', 'kalimba', 'urgent'].map((n) => `./sounds/lib/${n}.mp3`), ...built]
+    // one missing file must not stop the app from installing (and notifications with it)
+    await Promise.allSettled(files.map((f) => c.add(f)))
+    await self.skipWaiting()
+  })())
 })
 
 self.addEventListener('activate', (e) => {
@@ -39,7 +46,7 @@ self.addEventListener('push', (e) => {
     body: d.body || '',
     tag: d.tag,
     renotify: true,
-    icon: './mascot/icon.png',
+    icon: './icons/icon-192.png',
     badge: './icons/icon-192.png',
     dir: 'rtl',
     lang: 'ar',

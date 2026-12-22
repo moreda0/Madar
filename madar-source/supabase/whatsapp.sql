@@ -11,6 +11,10 @@ create table if not exists public.wa_sent (
   sent_at    timestamptz not null default now()
 );
 
+-- a send that failed is tried again, up to 5 times. Rows from before this column count as finished
+alter table public.wa_sent add column if not exists attempts int not null default 5;
+alter table public.wa_sent alter column attempts set default 1;
+
 -- per phone: the last numbered list we sent, and an action waiting for "تمام"
 create table if not exists public.wa_state (
   phone      text primary key,

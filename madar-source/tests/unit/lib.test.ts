@@ -1,0 +1,145 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import cases from '../merge-cases.json'
+import { merge3, same } from '../../src/lib/merge'
+import { isEarlyLeave, isForgotten, isLate, isOpenShift, shiftOf } from '../../src/lib/shift'
+import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '../../src/lib/performance'
+import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
+import { g, setReader, toMasculine } from '../../src/lib/words'
+import { leadsOf, teamOf } from '../../src/lib/access'
+import { parseBackup } from '../../src/lib/sync'
+import { emptyData, useStore } from '../../src/lib/store'
+import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task } from '../../src/lib/types'
+
+describe('merge (same cases run in Postgres)', () => {
+  for (const c of cases) it(c.name, () => expect(same(merge3(c.cur, c.base, c.mine), c.out)).toBe(true))
+  it('ignores the order of keys', () => expect(same({ a: 1, b: { c: 1, d: 2 } }, { b: { d: 2, c: 1 }, a: 1 })).toBe(true))
+})
+
+const day: Company = { id: 'c', name: 'C', short: 'C', color: '#000', workStart: '09:00', workEnd: '17:00', graceMinutes: 15, strictGeofence: false }
+const night: Company = { ...day, workStart: '22:00', workEnd: '06:00' }
+
+describe('shifts, on Cairo time', () => {
+  it('late after the grace', () => {
+    expect(isLate(day, '2026-12-22T07:15:30Z')).toBe(false) // 09:15:30
+    expect(isLate(day, '2026-12-22T07:16:00Z')).toBe(true)
+  })
+  it('summer time', () => expect(shiftOf(day, '2026-07-01T08:00:00Z').starts.toISOString()).toBe('2026-07-01T06:00:00.000Z'))
+  it('early leave', () => {
+    expect(isEarlyLeave(day, '2026-12-22T07:00:00Z', '2026-12-22T14:30:00Z')).toBe(true)
+    expect(isEarlyLeave(day, '2026-12-22T07:00:00Z', '2026-12-22T14:50:00Z')).toBe(false)
+  })
+  it('a night shift belongs to the day it started', () => {
+    expect(shiftOf(night, '2026-12-22T23:30:00Z').day).toBe('2026-12-22') // 01:30 on the 23rd
+    expect(isEarlyLeave(night, '2026-12-22T20:00:00Z', '2026-12-23T04:00:00Z')).toBe(false) // 06:00
+    expect(isEarlyLeave(night, '2026-12-22T20:00:00Z', '2026-12-23T01:00:00Z')).toBe(true)
+  })
+  it('open across midnight, forgotten after 18 hours', () => {
+    const a = { checkInAt: '2026-12-22T20:00:00Z' }
+    expect(isOpenShift(a, Date.parse('2026-12-23T03:00:00Z'))).toBe(true)
+    expect(isForgotten(a, Date.parse('2026-12-23T15:00:00Z'))).toBe(true)
+  })
+})
+
+const units: OrgUnit[] = [{ id: 'u1', companyId: 'c', parentId: null, type: 'division', name: 'A' }, { id: 'u2', companyId: 'c', parentId: 'u1', type: 'team', name: 'B' }, { id: 'u3', companyId: 'c', parentId: null, type: 'division', name: 'Z' }]
+const memberships: Membership[] = [
+  { userId: 'boss', companyId: 'c', role: 'admin' }, { userId: 'mgr', companyId: 'c', role: 'manager', unitId: 'u1' },
+  { userId: 'emp', companyId: 'c', role: 'employee', unitId: 'u2' }, { userId: 'other', companyId: 'c', role: 'employee', unitId: 'u3' },
+]
+describe('who leads whom', () => {
+  it('manager sees only the units below', () => expect(teamOf({ units, memberships }, 'mgr', 'c').map((m) => m.userId)).toEqual(['emp']))
+  it('nearest manager answers', () => expect(leadsOf({ units, memberships }, 'emp', 'c')).toEqual(['mgr']))
+  it('admins when there is no manager', () => { expect(leadsOf({ units, memberships }, 'other', 'c')).toEqual(['boss']); expect(leadsOf({ units, memberships }, 'mgr', 'c')).toEqual(['boss']) })
+})
+
+const task = (p: Partial<Task>): Task => ({ id: Math.random().toString(36), companyId: 'c', title: 't', description: '', status: 'todo', priority: 'medium', assigneeId: 'emp', creatorId: 'mgr', remindBefore: 0, subtasks: [], comments: [], createdAt: '2026-12-01T08:00:00Z', ...p })
+const now = new Date('2026-12-22T10:00:00Z')
+const score = (tasks: Task[], attendance: AttendanceRecord[] = [], extra = {}) => monthScore({ tasks, attendance, ratings: [], companies: [day], leaves: [], ...extra }, 'emp', 'c', '2026-12', now)
+const part = (r: ReturnType<typeof score>, key: string) => r.parts.find((p) => p.key === key)!.value
+
+describe('monthly score', () => {
+  const dueAt = '2026-12-10T15:00:00Z'
+  it('waiting for a review is not the employee’s delay', () => {
+    expect(part(score([task({ dueAt, status: 'done', submittedAt: '2026-12-10T14:00:00Z', completedAt: '2026-12-13T09:00:00Z' })]), 'delivery')).toBe(1)
+    expect(part(score([task({ dueAt, status: 'review', submittedAt: '2026-12-10T14:00:00Z' })]), 'delivery')).toBe(1)
+    expect(part(score([task({ dueAt, status: 'done', submittedAt: '2026-12-11T14:00:00Z', completedAt: '2026-12-13T09:00:00Z' })]), 'delivery')).toBe(0)
+  })
+  it('sent back and past due counts as late', () => expect(part(score([task({ dueAt, status: 'doing' })]), 'delivery')).toBe(0))
+  it('my own tasks neither help nor hurt', () => expect(part(score([task({ dueAt, creatorId: 'emp', status: 'done', completedAt: dueAt })]), 'delivery')).toBeNull())
+  it('the day plan counts what was done that day', () => {
+    const t1 = task({ id: 'a', status: 'done', completedAt: '2026-12-10T12:00:00Z' }), t2 = task({ id: 'b', status: 'done', completedAt: '2026-12-15T12:00:00Z' })
+    const a: AttendanceRecord = { id: 'x', userId: 'emp', companyId: 'c', checkInAt: '2026-12-10T07:00:00Z', checkOutAt: '2026-12-10T15:00:00Z', method: 'gps', late: false, plannedTaskIds: ['a', 'b'] }
+    expect(part(score([t1, t2], [a]), 'plan')).toBe(0.5)
+  })
+  it('only an approved leave excuses an absence', () => {
+    const c = { ...day, countAbsence: true }
+    const a: AttendanceRecord = { id: 'x', userId: 'emp', companyId: 'c', checkInAt: '2026-12-20T07:00:00Z', checkOutAt: '2026-12-20T15:00:00Z', method: 'gps', late: false, plannedTaskIds: [] }
+    const leave = { id: 'l', userId: 'emp', companyId: 'c', from: '2026-12-20T22:00:00Z', to: '2026-12-21T22:00:00Z', type: 'x', source: 'madar' as const }
+    const with_ = (status: 'pending' | 'approved') => part(score([], [a], { companies: [c], leaves: [{ ...leave, status }] }), 'punctuality')!
+    expect(with_('approved')).toBeGreaterThan(with_('pending'))
+  })
+})
+
+describe('KPIs', () => {
+  const k: Kpi = { id: 'k', companyId: 'c', parentId: null, title: 'k', unit: '', target: 10, current: 10, higherIsBetter: true, period: 'quarter', weight: 1, ownerUserId: 'emp', periodKey: '2026-Q4', history: [{ id: '2026-Q3', value: 5, target: 10 }, { id: '2025-Q4', value: 0, target: 10 }] }
+  it('periods', () => { expect(kpiPeriodKey('quarter', now)).toBe('2026-Q4'); expect(kpiPeriodKey('month', now)).toBe('2026-12') })
+  it('a year is the average of its own periods', () => { expect(yearKpiAchievement([k], 'emp', 'c', 2026, now)).toBe(75); expect(yearKpiAchievement([k], 'emp', 'c', 2025, now)).toBe(0) })
+  it('a "less is better" goal with nothing entered is not a perfect one', () => expect(kpiAchievement({ ...k, higherIsBetter: false, current: 0, valueAt: undefined })).toBe(0))
+})
+
+describe('assistant', () => {
+  const d: AssistantData = { me: 'emp', users: [{ id: 'emp', name: 'سلمى', initials: 'س' }], companies: [day], units, memberships, tasks: [], attendance: [], ratings: [] }
+  it('"سجلي حضور" opens attendance', () => { for (const q of ['سجلي حضور', 'سجل حضوري', 'عاوزة اسجل حضور']) expect(localAssistant(q, d, now).actions?.[0]).toMatchObject({ type: 'open', path: '/attendance' }) })
+  it('still creates tasks', () => expect(localAssistant('ضيفي مراجعة العقد بكرة الساعة 3', d, now).actions?.[0]).toMatchObject({ type: 'create_task', title: 'مراجعة العقد' }))
+  it('knows a question that needs thinking', () => { expect(isComplex('ليه درجتي نزلت الشهر ده؟')).toBe(true); expect(isComplex('ملخص النهارده')).toBe(false) })
+})
+
+describe('wording', () => {
+  it('switches fixed text only, never names', () => {
+    setReader({ gender: 'm' })
+    expect(g`ضيفي ${'سجلي'} واكتبي`).toBe('ضيف سجلي واكتب')
+    setReader(undefined)
+    expect(g('ضيفي')).toBe('ضيفي')
+    expect(toMasculine('الشركة والفريق في البيت')).toBe('الشركة والفريق في البيت')
+  })
+})
+
+describe('store', () => {
+  beforeEach(() => useStore.setState({ ...emptyData(), currentUserId: 'emp', companies: [day], units, memberships, users: ['boss', 'mgr', 'emp', 'other'].map((id) => ({ id, name: id, initials: id })) }))
+  const s = () => useStore.getState()
+  it('keeps more than 300 alerts', () => { for (let i = 0; i < 350; i++) s().notify({ userId: 'emp', kind: 'system', title: 't', body: '' }); expect(s().notifications).toHaveLength(350) })
+  it('a cleared reminder stays cleared', () => {
+    const n = { id: 'late:t:x:emp', userId: 'emp', kind: 'overdue' as const, title: '', body: '' }
+    s().notify(n); s().markAllRead('emp'); s().clearRead('emp'); s().notify(n)
+    expect(s().notifications).toHaveLength(0)
+  })
+  it('only the direct manager hears about a check-in', () => {
+    s().checkIn({ userId: 'emp', companyId: 'c', checkInAt: new Date().toISOString(), method: 'gps', plannedTaskIds: [] })
+    expect(s().notifications.map((n) => n.userId)).toEqual(['mgr'])
+  })
+  it('review time is remembered, and cleared when sent back', () => {
+    const id = s().addTask({ companyId: 'c', title: 't', description: '', status: 'todo', priority: 'low', creatorId: 'mgr', assigneeId: 'emp', remindBefore: 0, subtasks: [] }, 'mgr')
+    const t = () => s().tasks.find((x) => x.id === id)!
+    s().updateTask(id, { status: 'review' }, 'emp'); const at = t().submittedAt
+    expect(at).toBeTruthy()
+    s().updateTask(id, { status: 'done' }, 'mgr'); expect(t().submittedAt).toBe(at)
+    s().updateTask(id, { status: 'doing' }, 'mgr'); expect(t().submittedAt).toBeUndefined()
+  })
+  it('a promotion waits for its date', () => {
+    const p = { companyId: 'c', userId: 'emp', proposedBy: 'boss', toTitle: 'Lead', reason: 'x' }
+    s().proposePromotion({ ...p, effectiveDate: '2999-01-01' }); s().decidePromotion(s().promotions[0].id, true, 'boss')
+    expect(s().memberships.find((m) => m.userId === 'emp')!.title).toBeUndefined()
+    s().proposePromotion({ ...p, effectiveDate: '2020-01-01' }); s().decidePromotion(s().promotions[0].id, true, 'boss')
+    expect(s().memberships.find((m) => m.userId === 'emp')!.title).toBe('Lead')
+  })
+  it('a KPI number waits for approval', () => {
+    s().addKpi({ companyId: 'c', parentId: null, title: 'k', unit: '', target: 10, current: 1, higherIsBetter: true, period: 'month', weight: 1, ownerUserId: 'emp' })
+    const k = () => s().kpis[0]
+    s().proposeKpi(k().id, 9, 'emp'); expect(k()).toMatchObject({ current: 1, proposed: 9 })
+    s().decideKpi(k().id, true, 'mgr'); expect(k()).toMatchObject({ current: 9, proposed: undefined })
+  })
+  it('backups: ours, the older format, and not ours', () => {
+    expect(parseBackup(JSON.stringify({ app: 'madar', version: 2, data: { users: [{ id: 'a' }], companies: [], kpis: [{ id: 'k' }] } }))!.count).toBe(2)
+    expect(parseBackup(JSON.stringify({ users: [{ id: 'a' }], companies: [], exportedAt: 'x' }))!.count).toBe(1)
+    expect(parseBackup('{"a":1}')).toBeNull(); expect(parseBackup('hello')).toBeNull()
+  })
+})

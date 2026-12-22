@@ -49,6 +49,42 @@ export function canSeeTask(
   return false
 }
 
+/** May change a task's title, deadline, person… The rest of its people can move it, tick steps and comment */
+export function canEditTask(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, t: Task): boolean {
+  const role = roleIn(s.memberships, userId, t.companyId)
+  if (!role) return false
+  if (role === 'admin' || t.creatorId === userId) return true
+  return role === 'manager' && t.assigneeId !== userId && canSeeTask(s, userId, t)
+}
+
+/** Everyone this person leads in a company, never themselves: all of it for an admin, their units for a manager */
+export function teamOf(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, companyId: ID): Membership[] {
+  const role = roleIn(s.memberships, userId, companyId)
+  const others = s.memberships.filter((m) => m.companyId === companyId && m.userId !== userId)
+  if (role === 'admin') return others
+  if (role !== 'manager') return []
+  const mine = managedUnits(s.units, s.memberships, userId, companyId)
+  return others.filter((m) => m.unitId && mine.has(m.unitId))
+}
+
+/** Who answers for a person: the nearest managers up the tree, or the company's admins when there are none */
+export function leadsOf(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, companyId: ID): ID[] {
+  const people = s.memberships.filter((m) => m.companyId === companyId)
+  const roleOf = (id: ID) => people.find((m) => m.userId === id)?.role
+  const seen = new Set<ID>()
+  let u = s.units.find((x) => x.id === people.find((m) => m.userId === userId)?.unitId)
+  while (u && !seen.has(u.id)) {
+    seen.add(u.id)
+    const at = u
+    const out = new Set<ID>(people.filter((m) => m.role === 'manager' && m.unitId === at.id).map((m) => m.userId))
+    if (at.managerId && ['admin', 'manager'].includes(roleOf(at.managerId) ?? '')) out.add(at.managerId)
+    out.delete(userId)
+    if (out.size) return [...out]
+    u = s.units.find((x) => x.id === at.parentId)
+  }
+  return people.filter((m) => m.role === 'admin' && m.userId !== userId).map((m) => m.userId)
+}
+
 /** People this user can assign work to in a company */
 export function assignableUsers(
   s: { units: OrgUnit[]; memberships: Membership[]; users: User[] },
@@ -56,13 +92,7 @@ export function assignableUsers(
   companyId: ID,
 ): User[] {
   const role = roleIn(s.memberships, userId, companyId)
-  const members = s.memberships.filter((m) => m.companyId === companyId)
-  let ids: ID[]
-  if (role === 'admin') ids = members.map((m) => m.userId)
-  else if (role === 'manager') {
-    const mine = managedUnits(s.units, s.memberships, userId, companyId)
-    ids = members.filter((m) => m.userId === userId || (m.unitId && mine.has(m.unitId))).map((m) => m.userId)
-  } else ids = [userId]
+  const ids = role ? [userId, ...teamOf(s, userId, companyId).map((m) => m.userId)] : []
   return s.users.filter((u) => ids.includes(u.id))
 }
 

@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { persist, createJSONStorage, type StateStorage } from 'zustand/middleware'
+import { persist } from 'zustand/middleware'
 import type {
   AppNotification,
   AnnualReview,
@@ -17,16 +17,20 @@ import type {
   Task,
   User,
 } from './types'
+import { leadsOf, roleIn } from './access'
+import { kpiPeriodKey } from './performance'
 import { buildSeed } from './seed'
-import { randomSecret, uid, STATUS_LABEL } from './utils'
+import { isEarlyLeave, isLate, shiftOf } from './shift'
+import { kvDel, kvGet, saver } from './storage'
+import { fmtDay, fmtShortDate, randomSecret, uid, STATUS_LABEL } from './utils'
+import { did, forUser } from './words'
 
 /**
- * Local data layer. Everything lives in the browser for now (works offline);
- * the shape mirrors supabase/schema.sql so swapping to the real backend is a
- * matter of replacing these actions with API calls.
+ * Local data layer: the copy on this device, which every screen reads from, so the app works offline.
+ * lib/sync.ts keeps it equal to the server when online sync is on.
  */
 
-interface Data {
+export interface Data {
   users: User[]
   companies: Company[]
   units: OrgUnit[]
@@ -76,19 +80,32 @@ interface Actions {
   markRead: (id: ID) => void
   markAllRead: (userId: ID) => void
   clearRead: (userId: ID) => void
+  /** my read alerts older than two months */
+  pruneAlerts: (userId: ID) => void
   markReminderFired: (key: string) => void
 
-  checkIn: (r: Omit<AttendanceRecord, 'id'>) => ID
-  checkOut: (id: ID, note?: string) => void
+  checkIn: (r: Omit<AttendanceRecord, 'id' | 'late'>) => AttendanceRecord
+  /** at = a time typed in later, for a forgotten check-out */
+  checkOut: (id: ID, note?: string, at?: string) => void
+  askLeave: (l: Pick<Leave, 'companyId' | 'from' | 'to' | 'type' | 'note'>, userId: ID) => void
+  decideLeave: (id: ID, approve: boolean, deciderId: ID) => void
+  removeLeave: (id: ID) => void
 
   addKpi: (k: Omit<Kpi, 'id'>) => ID
   updateKpi: (id: ID, patch: Partial<Kpi>) => void
   removeKpi: (id: ID) => void
+  /** the person who owns a KPI sends in its number; it counts once a manager confirms */
+  proposeKpi: (id: ID, value: number, userId: ID) => void
+  decideKpi: (id: ID, approve: boolean, deciderId: ID) => void
+  /** closes the period that ended (kept in the history) and starts the current one */
+  startKpiPeriod: (id: ID) => void
   rateMonth: (r: Omit<MonthlyRating, 'id' | 'at'>) => void
   rateTask: (taskId: ID, rating: number, raterId: ID) => void
   saveReview: (r: Omit<AnnualReview, 'id' | 'at'>) => void
   proposePromotion: (p: Omit<Promotion, 'id' | 'at' | 'status'>) => void
   decidePromotion: (id: ID, approve: boolean, deciderId: ID) => void
+  /** approved promotions whose date has come, in the companies this person runs */
+  applyDuePromotions: (userId: ID) => void
 
   addMeeting: (m: Omit<Meeting, 'id'>) => ID
   updateMeeting: (id: ID, patch: Partial<Meeting>) => void
@@ -96,45 +113,32 @@ interface Actions {
 
   resetToSample: () => void
   startFresh: () => void
+  /** leave nothing on this device (signing out) */
+  wipe: () => void
 }
 
 export type State = Data & Session & Actions
 
-const safeStorage: StateStorage = {
-  getItem: (k) => {
-    try {
-      return localStorage.getItem(k)
-    } catch {
-      return null
-    }
-  },
-  setItem: (k, v) => {
-    try {
-      localStorage.setItem(k, v)
-    } catch {
-      /* storage unavailable: keep working in memory */
-    }
-  },
-  removeItem: (k) => {
-    try {
-      localStorage.removeItem(k)
-    } catch {
-      /* ignore */
-    }
-  },
-}
+export const emptyData = (): Data => ({
+  users: [], companies: [], units: [], memberships: [], tasks: [], notifications: [], attendance: [], firedReminders: {},
+  kpis: [], ratings: [], reviews: [], promotions: [], meetings: [], leaves: [],
+})
+
+const todayKey = () => shiftOf({ workStart: '00:01', workEnd: '23:59', graceMinutes: 0 }, new Date()).day
 
 const seedData = (): Data => buildSeed()
 
 export const useStore = create<State>()(
   persist(
     (set, get) => {
-      const nameOf = (id?: ID) => get().users.find((u) => u.id === id)?.name.split(' ')[0] ?? 'حد'
+      const userOf = (id?: ID) => get().users.find((u) => u.id === id)
+      const nameOf = (id?: ID) => userOf(id)?.name.split(' ')[0] ?? 'حد'
       // a fixed id makes the notification idempotent (several synced devices may raise the same reminder)
       const push = (n: Omit<AppNotification, 'id' | 'at' | 'read'> & { id?: ID }) =>
         set((s) => {
-          if (n.id && s.notifications.some((x) => x.id === n.id)) return s
-          return { notifications: [{ ...n, id: n.id ?? uid('n_'), at: new Date().toISOString(), read: false }, ...s.notifications].slice(0, 300) }
+          // already there, or already cleared once
+          if (n.id && (s.notifications.some((x) => x.id === n.id) || s.firedReminders[`gone:${n.id}`])) return s
+          return { notifications: [{ ...n, id: n.id ?? uid('n_'), at: new Date().toISOString(), read: false }, ...s.notifications] }
         })
 
       return {
@@ -175,6 +179,7 @@ export const useStore = create<State>()(
             reviews: s.reviews.filter((r) => r.companyId !== id),
             promotions: s.promotions.filter((p) => p.companyId !== id),
             meetings: s.meetings.filter((m) => m.companyId !== id),
+            leaves: s.leaves.filter((l) => l.companyId !== id),
           })),
         rotateQr: (id) => get().updateCompany(id, { qrSecret: randomSecret() }),
 
@@ -209,9 +214,10 @@ export const useStore = create<State>()(
 
         addTask: (t, actorId) => {
           const id = uid('t_')
-          set((s) => ({ tasks: [{ ...t, id, comments: [], createdAt: new Date().toISOString() }, ...s.tasks] }))
+          const now = new Date().toISOString()
+          set((s) => ({ tasks: [{ ...t, id, comments: [], createdAt: now, ...(t.status === 'done' ? { completedAt: now } : t.status === 'review' ? { submittedAt: now } : {}) }, ...s.tasks] }))
           if (t.assigneeId && t.assigneeId !== actorId)
-            push({ userId: t.assigneeId, companyId: t.companyId, kind: 'assigned', title: `${nameOf(actorId)} كلّفك بمهمة جديدة`, body: t.title, taskId: id })
+            push({ userId: t.assigneeId, companyId: t.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة جديدة`, body: t.title, taskId: id })
           return id
         },
         updateTask: (id, patch, actorId) => {
@@ -219,12 +225,15 @@ export const useStore = create<State>()(
           if (!before) return
           const next: Task = { ...before, ...patch }
           if (patch.status && patch.status !== before.status) {
-            next.completedAt = patch.status === 'done' ? new Date().toISOString() : undefined
+            const now = new Date().toISOString()
+            next.completedAt = patch.status === 'done' ? now : undefined
+            // time spent waiting for the review isn't the employee's. Sent back = not delivered yet
+            next.submittedAt = patch.status === 'review' ? now : patch.status === 'done' ? before.submittedAt : undefined
           }
           set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? next : t)) }))
 
           if (patch.assigneeId && patch.assigneeId !== before.assigneeId && patch.assigneeId !== actorId)
-            push({ userId: patch.assigneeId, companyId: next.companyId, kind: 'assigned', title: `${nameOf(actorId)} كلّفك بمهمة`, body: next.title, taskId: id })
+            push({ userId: patch.assigneeId, companyId: next.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة`, body: next.title, taskId: id })
 
           if (patch.status && patch.status !== before.status) {
             const watchers = new Set([next.creatorId, next.assigneeId].filter(Boolean) as ID[])
@@ -234,20 +243,11 @@ export const useStore = create<State>()(
                 userId: w,
                 companyId: next.companyId,
                 kind: 'status',
-                title: patch.status === 'done' ? `${nameOf(actorId)} خلّص مهمة` : `${nameOf(actorId)} نقل مهمة لـ "${STATUS_LABEL[patch.status!]}"`,
+                title: patch.status === 'done' ? `${nameOf(actorId)} ${did(userOf(actorId), 'خلّصت', 'خلّص')} مهمة` : `${nameOf(actorId)} ${did(userOf(actorId), 'نقلت', 'نقل')} مهمة لـ "${STATUS_LABEL[patch.status!]}"`,
                 body: next.title,
                 taskId: id,
               }),
             )
-          }
-          if (patch.dueAt !== undefined && patch.dueAt !== before.dueAt) {
-            // a new due date re-arms the reminders
-            set((s) => {
-              const fr = { ...s.firedReminders }
-              delete fr[`rem:${id}`]
-              delete fr[`late:${id}`]
-              return { firedReminders: fr }
-            })
           }
         },
         removeTask: (id) =>
@@ -260,7 +260,7 @@ export const useStore = create<State>()(
           const watchers = new Set([task.creatorId, task.assigneeId].filter(Boolean) as ID[])
           watchers.delete(userId)
           watchers.forEach((w) =>
-            push({ userId: w, companyId: task.companyId, kind: 'comment', title: `${nameOf(userId)} علّق على "${task.title}"`, body: text, taskId }),
+            push({ userId: w, companyId: task.companyId, kind: 'comment', title: `${nameOf(userId)} ${did(userOf(userId), 'علّقت', 'علّق')} على "${task.title}"`, body: text, taskId }),
           )
         },
 
@@ -268,38 +268,92 @@ export const useStore = create<State>()(
         markRead: (id) => set((s) => ({ notifications: s.notifications.map((n) => (n.id === id ? { ...n, read: true } : n)) })),
         markAllRead: (userId) =>
           set((s) => ({ notifications: s.notifications.map((n) => (n.userId === userId ? { ...n, read: true } : n)) })),
-        clearRead: (userId) => set((s) => ({ notifications: s.notifications.filter((n) => !(n.userId === userId && n.read)) })),
+        clearRead: (userId) =>
+          set((s) => {
+            const gone = s.notifications.filter((n) => n.userId === userId && n.read)
+            // reminders have fixed ids: remember them so they don't come back
+            return { notifications: s.notifications.filter((n) => !gone.includes(n)), firedReminders: { ...s.firedReminders, ...Object.fromEntries(gone.filter((n) => n.id.includes(':')).map((n) => [`gone:${n.id}`, true as const])) } }
+          }),
+        pruneAlerts: (userId) => {
+          const limit = new Date(Date.now() - 60 * 864e5).toISOString()
+          const old = (n: AppNotification) => n.userId === userId && n.read && n.at < limit
+          if (get().notifications.some(old)) set((s) => ({ notifications: s.notifications.filter((n) => !old(n)) }))
+        },
         markReminderFired: (key) => set((s) => ({ firedReminders: { ...s.firedReminders, [key]: true } })),
 
         checkIn: (r) => {
           const id = uid('a_')
-          set((s) => ({ attendance: [{ ...r, id }, ...s.attendance] }))
-          const s = get()
-          const company = s.companies.find((c) => c.id === r.companyId)
-          // tell the company admins/managers of the person's unit
-          const who = nameOf(r.userId)
-          s.memberships
-            .filter((m) => m.companyId === r.companyId && m.role !== 'employee' && m.userId !== r.userId)
-            .forEach((m) =>
-              push({
-                userId: m.userId,
-                companyId: r.companyId,
-                kind: 'attendance',
-                title: r.late ? `${who} سجّل حضور متأخر` : `${who} سجّل حضور`,
-                body: `${company?.short ?? ''} · ${r.plannedTaskIds.length} مهام في خطة اليوم`,
-              }),
-            )
-          return id
+          const company = get().companies.find((c) => c.id === r.companyId)
+          // back from a break: only the first check-in of the day can be late
+          const again = !!company && get().attendance.some((a) => a.userId === r.userId && a.companyId === r.companyId && shiftOf(company, a.checkInAt).day === shiftOf(company, r.checkInAt).day)
+          const rec: AttendanceRecord = { ...r, id, late: !!company && !again && isLate(company, r.checkInAt) }
+          set((s) => ({ attendance: [rec, ...s.attendance] }))
+          const who = `${nameOf(r.userId)} ${did(userOf(r.userId), 'سجّلت', 'سجّل')} حضور`
+          leadsOf(get(), r.userId, r.companyId).forEach((lead) =>
+            push({ userId: lead, companyId: r.companyId, kind: 'attendance', title: rec.late ? `${who} متأخر` : who, body: `${company?.short ?? ''} · ${r.plannedTaskIds.length} مهام في خطة اليوم` }),
+          )
+          return rec
         },
-        checkOut: (id, note) =>
-          set((s) => ({ attendance: s.attendance.map((a) => (a.id === id ? { ...a, checkOutAt: new Date().toISOString(), note } : a)) })),
+        checkOut: (id, note, at) =>
+          set((s) => ({
+            attendance: s.attendance.map((a) => {
+              if (a.id !== id) return a
+              const company = s.companies.find((c) => c.id === a.companyId)
+              const out = at ?? new Date().toISOString()
+              return { ...a, checkOutAt: out, note, ...(at ? { checkOutFixed: true } : {}), earlyLeave: !!company && isEarlyLeave(company, a.checkInAt, out) }
+            }),
+          })),
+
+        askLeave: (l, userId) => {
+          const admin = !!l.companyId && roleIn(get().memberships, userId, l.companyId) === 'admin'
+          const now = new Date().toISOString()
+          // an admin has nobody above them to ask
+          const leave: Leave = { ...l, id: uid('l_'), userId, source: 'madar', status: admin ? 'approved' : 'pending', at: now, ...(admin ? { decidedBy: userId, decidedAt: now } : {}) }
+          set((s) => ({ leaves: [leave, ...s.leaves] }))
+          if (!admin && l.companyId)
+            leadsOf(get(), userId, l.companyId).forEach((lead) =>
+              push({ userId: lead, companyId: l.companyId, kind: 'attendance', title: `${nameOf(userId)} ${did(userOf(userId), 'طلبت', 'طلب')} إجازة`, body: `${l.type} · من ${fmtShortDate(l.from)} لـ ${fmtShortDate(new Date(Date.parse(l.to) - 1))}` }),
+            )
+        },
+        decideLeave: (id, approve, deciderId) => {
+          const l = get().leaves.find((x) => x.id === id)
+          if (!l || l.status === (approve ? 'approved' : 'rejected')) return
+          set((s) => ({ leaves: s.leaves.map((x) => (x.id === id ? { ...x, status: approve ? 'approved' : 'rejected', decidedBy: deciderId, decidedAt: new Date().toISOString() } : x)) }))
+          if (l.userId && l.userId !== deciderId) push({ userId: l.userId, companyId: l.companyId, kind: 'attendance', title: approve ? 'إجازتك اتوافق عليها' : 'طلب الإجازة اترفض', body: `${l.type} · ${fmtDay(l.from)}` })
+        },
+        removeLeave: (id) => set((s) => ({ leaves: s.leaves.filter((l) => l.id !== id) })),
 
         addKpi: (k) => {
           const id = uid('k_')
-          set((s) => ({ kpis: [...s.kpis, { ...k, id }] }))
+          set((s) => ({ kpis: [...s.kpis, { ...k, id, periodKey: kpiPeriodKey(k.period), valueAt: k.current ? new Date().toISOString() : undefined }] }))
           return id
         },
-        updateKpi: (id, patch) => set((s) => ({ kpis: s.kpis.map((k) => (k.id === id ? { ...k, ...patch } : k)) })),
+        updateKpi: (id, patch) =>
+          set((s) => ({ kpis: s.kpis.map((k) => (k.id === id ? { ...k, ...patch, ...('current' in patch && patch.current !== k.current ? { valueAt: new Date().toISOString() } : {}), ...(patch.period && patch.period !== k.period ? { periodKey: kpiPeriodKey(patch.period) } : {}) } : k)) })),
+        proposeKpi: (id, value, userId) => {
+          const k = get().kpis.find((x) => x.id === id)
+          if (!k || value === (k.proposed ?? k.current)) return
+          const now = new Date().toISOString()
+          set((s) => ({ kpis: s.kpis.map((x) => (x.id === id ? (value === k.current ? { ...x, proposed: undefined, proposedAt: undefined } : { ...x, proposed: value, proposedAt: now }) : x)) }))
+          if (value !== k.current)
+            leadsOf(get(), userId, k.companyId).forEach((lead) =>
+              push({ userId: lead, companyId: k.companyId, kind: 'performance', title: `${nameOf(userId)} ${did(userOf(userId), 'حدّثت', 'حدّث')} مؤشر ومستني اعتماد`, body: `${k.title}: ${value} من ${k.target} ${k.unit}` }),
+            )
+        },
+        decideKpi: (id, approve, deciderId) => {
+          const k = get().kpis.find((x) => x.id === id)
+          if (!k || k.proposed === undefined) return
+          set((s) => ({ kpis: s.kpis.map((x) => (x.id === id ? { ...x, ...(approve ? { current: k.proposed!, valueAt: new Date().toISOString() } : {}), proposed: undefined, proposedAt: undefined } : x)) }))
+          if (k.ownerUserId && k.ownerUserId !== deciderId) push({ userId: k.ownerUserId, companyId: k.companyId, kind: 'performance', title: approve ? 'رقم المؤشر اتعتمد' : 'رقم المؤشر محتاج مراجعة', body: k.title })
+        },
+        startKpiPeriod: (id) =>
+          set((s) => ({
+            kpis: s.kpis.map((k) => {
+              const now = kpiPeriodKey(k.period)
+              if (k.id !== id || !k.periodKey || k.periodKey === now) return k
+              return { ...k, history: [...(k.history ?? []).filter((h) => h.id !== k.periodKey), { id: k.periodKey, value: k.current, target: k.target }], current: 0, valueAt: undefined, proposed: undefined, proposedAt: undefined, periodKey: now }
+            }),
+          })),
         removeKpi: (id) =>
           set((s) => {
             const parent = s.kpis.find((k) => k.id === id)?.parentId ?? null
@@ -313,14 +367,14 @@ export const useStore = create<State>()(
             ],
           }))
           if (r.userId !== r.raterId)
-            push({ userId: r.userId, companyId: r.companyId, kind: 'performance', title: `${nameOf(r.raterId)} قيّم شغلك الشهر ده`, body: r.note || 'افتحي "أدائي" عشان تشوفي التفاصيل' })
+            push({ userId: r.userId, companyId: r.companyId, kind: 'performance', title: `${nameOf(r.raterId)} ${did(userOf(r.raterId), 'قيّمت', 'قيّم')} شغلك في شهر ${r.month}`, body: r.note || 'التفاصيل في صفحة "أدائي"' })
         },
         rateTask: (taskId, rating, raterId) => {
           const t = get().tasks.find((x) => x.id === taskId)
           if (!t) return
           set((s) => ({ tasks: s.tasks.map((x) => (x.id === taskId ? { ...x, rating, ratedBy: raterId } : x)) }))
           if (t.assigneeId && t.assigneeId !== raterId)
-            push({ userId: t.assigneeId, companyId: t.companyId, kind: 'performance', title: `${nameOf(raterId)} قيّم مهمتك ${rating} من 5`, body: t.title, taskId })
+            push({ userId: t.assigneeId, companyId: t.companyId, kind: 'performance', title: `${nameOf(raterId)} ${did(userOf(raterId), 'قيّمت', 'قيّم')} مهمتك ${rating} من 5`, body: t.title, taskId })
         },
         saveReview: (r) => {
           set((s) => ({
@@ -329,28 +383,35 @@ export const useStore = create<State>()(
               { ...r, id: uid('rv_'), at: new Date().toISOString() },
             ],
           }))
-          push({ userId: r.userId, companyId: r.companyId, kind: 'performance', title: `التقييم السنوي ${r.year} جاهز`, body: 'افتحي "أدائي" عشان تشوفيه' })
+          push({ userId: r.userId, companyId: r.companyId, kind: 'performance', title: `التقييم السنوي ${r.year} جاهز`, body: 'التفاصيل في صفحة "أدائي"' })
         },
         proposePromotion: (p) => {
           set((s) => ({ promotions: [{ ...p, id: uid('p_'), status: 'proposed', at: new Date().toISOString() }, ...s.promotions] }))
           get()
             .memberships.filter((m) => m.companyId === p.companyId && m.role === 'admin' && m.userId !== p.proposedBy)
             .forEach((m) =>
-              push({ userId: m.userId, companyId: p.companyId, kind: 'performance', title: `${nameOf(p.proposedBy)} اقترح ترقية لـ ${nameOf(p.userId)}`, body: `${p.fromTitle ?? '—'} ← ${p.toTitle}` }),
+              push({ userId: m.userId, companyId: p.companyId, kind: 'performance', title: `${nameOf(p.proposedBy)} ${did(userOf(p.proposedBy), 'اقترحت', 'اقترح')} ترقية لـ ${nameOf(p.userId)}`, body: `${p.fromTitle ?? '—'} ← ${p.toTitle}` }),
             )
         },
         decidePromotion: (id, approve, deciderId) => {
           const p = get().promotions.find((x) => x.id === id)
           if (!p || p.status !== 'proposed') return
-          set((s) => ({
-            promotions: s.promotions.map((x) => (x.id === id ? { ...x, status: approve ? 'approved' : 'rejected', decidedBy: deciderId, decidedAt: new Date().toISOString() } : x)),
-            memberships: approve
-              ? s.memberships.map((m) => (m.userId === p.userId && m.companyId === p.companyId ? { ...m, title: p.toTitle, role: p.toRole ?? m.role } : m))
-              : s.memberships,
-          }))
-          if (approve) push({ userId: p.userId, companyId: p.companyId, kind: 'performance', title: 'مبروك! اتعتمدت ترقيتك', body: `بقيتي ${p.toTitle} من ${p.effectiveDate}` })
+          // it starts on its date (applyDuePromotions here, private.apply_promotions on the server)
+          set((s) => ({ promotions: s.promotions.map((x) => (x.id === id ? { ...x, status: approve ? 'approved' : 'rejected', ...(approve ? { pendingApply: true } : {}), decidedBy: deciderId, decidedAt: new Date().toISOString() } : x)) }))
+          if (approve) get().applyDuePromotions(deciderId)
+          if (approve) push({ userId: p.userId, companyId: p.companyId, kind: 'performance', title: 'مبروك! اتعتمدت ترقيتك', body: `${forUser(userOf(p.userId), 'بقيتي', 'بقيت')} ${p.toTitle} من ${p.effectiveDate}` })
           if (p.proposedBy !== deciderId)
             push({ userId: p.proposedBy, companyId: p.companyId, kind: 'performance', title: approve ? `ترقية ${nameOf(p.userId)} اتعتمدت` : `ترقية ${nameOf(p.userId)} اترفضت`, body: p.toTitle })
+        },
+
+        applyDuePromotions: (userId) => {
+          const today = todayKey()
+          const due = get().promotions.filter((p) => p.status === 'approved' && p.pendingApply && p.effectiveDate <= today && roleIn(get().memberships, userId, p.companyId) === 'admin')
+          if (!due.length) return
+          set((s) => ({
+            memberships: s.memberships.map((m) => due.filter((p) => p.userId === m.userId && p.companyId === m.companyId).reduce((x, p) => ({ ...x, title: p.toTitle, role: p.toRole ?? x.role }), m)),
+            promotions: s.promotions.map((x) => (due.includes(x) ? { ...x, pendingApply: undefined, appliedAt: new Date().toISOString() } : x)),
+          }))
         },
 
         addMeeting: (m) => {
@@ -359,37 +420,27 @@ export const useStore = create<State>()(
           return id
         },
         updateMeeting: (id, patch) => set((s) => ({ meetings: s.meetings.map((m) => (m.id === id ? { ...m, ...patch } : m)) })),
-        // its tasks stay: they're real work now, they just lose the link back
-        removeMeeting: (id) =>
-          set((s) => ({ meetings: s.meetings.filter((m) => m.id !== id), tasks: s.tasks.map((t) => (t.meetingId === id ? { ...t, meetingId: undefined } : t)) })),
+        // its tasks stay untouched: they're real work now
+        removeMeeting: (id) => set((s) => ({ meetings: s.meetings.filter((m) => m.id !== id) })),
 
         resetToSample: () => set({ ...seedData() }),
         startFresh: () => {
           const s = get()
           const me = s.users.find((u) => u.id === s.currentUserId) ?? { id: 'u_me', name: 'أنا', initials: 'أ' }
-          set({
-            users: [me],
-            companies: [],
-            units: [],
-            memberships: [],
-            tasks: [],
-            notifications: [],
-            attendance: [],
-            firedReminders: {},
-            kpis: [],
-            ratings: [],
-            reviews: [],
-            promotions: [],
-            meetings: [],
-            leaves: [],
-            currentUserId: me.id,
-          })
+          set({ ...emptyData(), users: [me], currentUserId: me.id })
         },
+        wipe: () => set({ ...emptyData(), currentUserId: null }),
       }
     },
     {
       name: 'madar-v1',
-      storage: createJSONStorage(() => safeStorage),
+      skipHydration: true, // main.tsx waits for it
+      // turned into text only when it's time to save, not on every change
+      storage: {
+        getItem: async (k) => { try { return JSON.parse((await kvGet<string>(k)) ?? 'null') } catch { return null } },
+        setItem: (k, v) => saver.set(k, () => JSON.stringify(v)),
+        removeItem: (k) => { saver.drop(k); return kvDel(k) },
+      },
     },
   ),
 )
@@ -408,14 +459,15 @@ interface UI {
   openTaskId: ID | null
   newTask: null | { companyId?: ID; dueAt?: string; status?: Task['status']; title?: string; priority?: Task['priority']; assigneeId?: ID }
   toasts: Toast[]
-  confirmReq: null | { message: string; resolve: (ok: boolean) => void }
+  /** word = has to be typed first, for things that remove a lot */
+  confirmReq: null | { message: string; word?: string; resolve: (ok: boolean) => void }
   setCompanyFilter: (c: ID | 'all') => void
   openTask: (id: ID | null) => void
   openNewTask: (preset?: UI['newTask']) => void
   closeNewTask: () => void
   toast: (t: Omit<Toast, 'id'>) => void
   dismissToast: (id: string) => void
-  ask: (message: string) => Promise<boolean>
+  ask: (message: string, word?: string) => Promise<boolean>
 }
 
 export const useUI = create<UI>()((set) => ({
@@ -434,11 +486,11 @@ export const useUI = create<UI>()((set) => ({
     setTimeout(() => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })), 5000)
   },
   dismissToast: (id) => set((s) => ({ toasts: s.toasts.filter((x) => x.id !== id) })),
-  ask: (message) =>
+  ask: (message, word) =>
     new Promise<boolean>((resolve) =>
-      set({ confirmReq: { message, resolve: (ok) => { set({ confirmReq: null }); resolve(ok) } } }),
+      set({ confirmReq: { message, word, resolve: (ok) => { set({ confirmReq: null }); resolve(ok) } } }),
     ),
 }))
 
 /** In-app confirmation (works everywhere, unlike window.confirm) */
-export const ask = (message: string) => useUI.getState().ask(message)
+export const ask = (message: string, word?: string) => useUI.getState().ask(message, word)

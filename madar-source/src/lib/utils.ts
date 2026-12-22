@@ -122,6 +122,8 @@ export const ROLE_LABEL: Record<Role, string> = {
   manager: 'مدير',
   employee: 'موظف',
 }
+/** 0 = Sunday */
+export const DAY_NAMES = ['حد', 'اتنين', 'تلات', 'أربع', 'خميس', 'جمعة', 'سبت']
 export const UNIT_LABEL: Record<UnitType, string> = {
   division: 'قطاع',
   department: 'إدارة',
@@ -143,13 +145,6 @@ export const hexA = (hex: string, a: number) => {
   const h = hex.replace('#', '')
   const n = parseInt(h.length === 3 ? h.split('').map((c) => c + c).join('') : h, 16)
   return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`
-}
-
-export const parseHM = (hm: string, base = new Date()) => {
-  const [h, m] = hm.split(':').map(Number)
-  const d = new Date(base)
-  d.setHours(h || 0, m || 0, 0, 0)
-  return d
 }
 
 /** A company's color deep enough to read as text on the light mauve theme (old neon colors get darkened) */

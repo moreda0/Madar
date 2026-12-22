@@ -1,13 +1,13 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
-import { canSeeTask, roleIn, useCompanyMap, useUserMap } from '../lib/access'
+import { canEditTask, canSeeTask, roleIn, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
-import { Avatar, CompanyTag, Overlay } from './ui'
+import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
-import { Stars } from '../pages/Performance'
 import { taskMessage, waLink, waNumber } from '../lib/whatsapp'
+import { g } from '../lib/words'
 
 export function TaskDrawer() {
   const id = useUI((s) => s.openTaskId)
@@ -32,7 +32,7 @@ export function TaskDrawer() {
   if (!id || !task || !canSeeTask({ units, memberships }, me, task)) return null
 
   const role = roleIn(memberships, me, task.companyId)
-  const canEdit = role === 'admin' || role === 'manager' || task.creatorId === me
+  const canEdit = canEditTask({ units, memberships }, me, task)
   const canDelete = role === 'admin' || task.creatorId === me
   const canRate = task.assigneeId !== me && (role === 'admin' || role === 'manager' || task.creatorId === me)
   const unit = units.find((u) => u.id === task.unitId)
@@ -46,7 +46,7 @@ export function TaskDrawer() {
       <Overlay onClose={() => setEditing(false)} kind="drawer" label="تعديل المهمة">
         <TaskEditor
           initial={task}
-          submitLabel="احفظي"
+          submitLabel={g('احفظي')}
           onCancel={() => setEditing(false)}
           onSubmit={(t) => {
             updateTask(task.id, t, me)
@@ -101,17 +101,18 @@ export function TaskDrawer() {
           <Info label="التذكير">{REMIND_OPTIONS.find((o) => o.v === task.remindBefore)?.label ?? `قبلها بـ ${task.remindBefore} دقيقة`}</Info>
           <Info label="تابعة لـ">{unit ? `${UNIT_LABEL[unit.type]}: ${unit.name}` : 'الشركة كلها'}</Info>
           <Info label="أنشأها">{users[task.creatorId]?.name ?? '—'}</Info>
+          {task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}
           {task.completedAt && <Info label="خلصت">{fmtDay(task.completedAt)} · <span className="num">{fmtTime(task.completedAt)}</span></Info>}
         </div>
 
         {assignee && assignee.id !== me && (
           waNumber(assignee.phone) ? (
             <a className="btn wa" href={waLink(assignee.phone, taskMessage(task, assignee, company))} target="_blank" rel="noreferrer">
-              <Icon name="whatsapp" size={18} /> ابعتيها لـ {assignee.name} على واتساب
+              <Icon name="whatsapp" size={18} />{g(' ابعتيها لـ ')}{assignee.name} على واتساب
             </a>
           ) : canEdit && (
             <div className="muted" style={{ fontSize: 13 }}>
-              <Icon name="whatsapp" size={14} /> عشان تبعتيها لـ {assignee.name} على واتساب، ضيفي رقمه من{' '}
+              <Icon name="whatsapp" size={14} />{g(' عشان تبعتيها لـ ')}{assignee.name}{g(' على واتساب، ضيفي رقمه من')}{' '}
               <button className="btn ghost sm" onClick={() => { close(); nav('/org') }}>الهيكل التنظيمي</button>
             </div>
           )
@@ -121,7 +122,7 @@ export function TaskDrawer() {
           <section className="card row wrap" style={{ padding: 14, justifyContent: 'space-between' }}>
             <div>
               <h3>جودة الشغل</h3>
-              <div className="muted" style={{ fontSize: 12 }}>{task.rating ? `قيّمها ${users[task.ratedBy ?? '']?.name ?? ''}` : 'قيّمي المهمة، والتقييم بيدخل في درجة الالتزام'}</div>
+              <div className="muted" style={{ fontSize: 12 }}>{task.rating ? `قيّمها ${users[task.ratedBy ?? '']?.name ?? ''}` : g('قيّمي المهمة، والتقييم بيدخل في درجة الالتزام')}</div>
             </div>
             <Stars value={task.rating ?? 0} onChange={canRate ? (v) => rateTask(task.id, v, me) : undefined} label="تقييم جودة المهمة" />
           </section>
@@ -163,7 +164,7 @@ export function TaskDrawer() {
               }}
             >
               <input className="input" value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder="خطوة جديدة" aria-label="خطوة جديدة" />
-              <button className="btn icon" aria-label="ضيفي"><Icon name="plus" /></button>
+              <button className="btn icon" aria-label={g('ضيفي')}><Icon name="plus" /></button>
             </form>
           </div>
         </section>
@@ -192,8 +193,8 @@ export function TaskDrawer() {
               setComment('')
             }}
           >
-            <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="اكتبي تعليق أو تحديث…" aria-label="تعليق" />
-            <button className="btn primary" disabled={!comment.trim()}>ابعتي</button>
+            <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder={g('اكتبي تعليق أو تحديث…')} aria-label="تعليق" />
+            <button className="btn primary" disabled={!comment.trim()}>{g('ابعتي')}</button>
           </form>
         </section>
 
@@ -202,13 +203,13 @@ export function TaskDrawer() {
             className="btn danger"
             style={{ alignSelf: 'flex-start' }}
             onClick={async () => {
-              if (await ask('متأكدة إنك عايزة تمسحي المهمة دي؟')) {
+              if (await ask(g('متأكدة إنك عايزة تمسحي المهمة دي؟'))) {
                 removeTask(task.id)
                 close()
               }
             }}
           >
-            <Icon name="trash" size={18} /> امسحي المهمة
+            <Icon name="trash" size={18} />{g(' امسحي المهمة')}
           </button>
         )}
       </div>

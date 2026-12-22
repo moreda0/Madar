@@ -1,24 +1,43 @@
-import { useEffect, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { useStore, useUI } from '../lib/store'
 import { useMyCompanies } from '../lib/access'
 import type { Company, User } from '../lib/types'
 import { hexA, ink } from '../lib/utils'
 import { Icon } from './Icon'
+import { g } from '../lib/words'
 
 export function Overlay({ onClose, children, kind = 'modal', label }: { onClose: () => void; children: ReactNode; kind?: 'modal' | 'drawer'; label: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  const close = useRef(onClose)
+  useEffect(() => { close.current = onClose })
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onClose()
+    const el = box.current!
+    const before = document.activeElement as HTMLElement | null
+    if (!el.contains(before)) el.focus()
+    // the keyboard stays inside the open window, and only the top one answers
+    const onKey = (e: KeyboardEvent) => {
+      const open = document.querySelectorAll('.overlay')
+      if (open[open.length - 1] !== el.parentElement) return
+      if (e.key === 'Escape') { close.current(); return }
+      if (e.key !== 'Tab') return
+      const items = [...el.querySelectorAll<HTMLElement>('a[href], button:not(:disabled), input:not(:disabled):not([hidden]), select:not(:disabled), textarea:not(:disabled), [tabindex="0"]')].filter((x) => x.offsetParent)
+      if (!items.length) { e.preventDefault(); return }
+      const at = document.activeElement
+      const first = items[0], last = items[items.length - 1]
+      if (e.shiftKey ? at === first || at === el || !el.contains(at) : at === last || !el.contains(at)) { e.preventDefault(); (e.shiftKey ? last : first).focus() }
+    }
     window.addEventListener('keydown', onKey)
     const prev = document.body.style.overflow
     document.body.style.overflow = 'hidden'
     return () => {
       window.removeEventListener('keydown', onKey)
       document.body.style.overflow = prev
+      before?.focus?.()
     }
-  }, [onClose])
+  }, [])
   return (
     <div className="overlay" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className={kind} role="dialog" aria-modal="true" aria-label={label}>
+      <div ref={box} tabIndex={-1} style={{ outline: 'none' }} className={kind} role="dialog" aria-modal="true" aria-label={label}>
         {children}
       </div>
     </div>
@@ -97,6 +116,23 @@ export function Ring({ value, total, size = 92, label, color = 'var(--cyan-2)' }
   )
 }
 
+export function Stars({ value, onChange, size = 18, label }: { value: number; onChange?: (v: number) => void; size?: number; label?: string }) {
+  return (
+    <span className="row" style={{ gap: 2 }} role={onChange ? 'radiogroup' : 'img'} aria-label={label ?? `${value} من 5`}>
+      {[1, 2, 3, 4, 5].map((n) =>
+        onChange ? (
+          <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} من 5`} onClick={() => onChange(n)}
+            style={{ background: 'none', border: 0, padding: 4, cursor: 'pointer', color: n <= value ? '#B45309' : 'rgba(139,76,168,0.25)' }}>
+            <svg width={size + 6} height={size + 6} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" /></svg>
+          </button>
+        ) : (
+          <svg key={n} width={size} height={size} viewBox="0 0 24 24" fill={n <= value ? '#B45309' : 'rgba(139,76,168,0.2)'} aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" /></svg>
+        ),
+      )}
+    </span>
+  )
+}
+
 export function Toasts() {
   const toasts = useUI((s) => s.toasts)
   const dismiss = useUI((s) => s.dismissToast)
@@ -137,14 +173,24 @@ export function useUnreadCount() {
 
 export function ConfirmDialog() {
   const req = useUI((s) => s.confirmReq)
-  if (!req) return null
+  return req && <Confirm key={req.message} req={req} />
+}
+
+function Confirm({ req }: { req: NonNullable<ReturnType<typeof useUI.getState>['confirmReq']> }) {
+  const [typed, setTyped] = useState('')
+  const ready = !req.word || typed.trim() === req.word.trim()
   return (
     <Overlay onClose={() => req.resolve(false)} label="تأكيد">
       <div className="stack" style={{ gap: 18 }}>
         <h2 style={{ lineHeight: 1.5 }}>{req.message}</h2>
+        {req.word && (
+          <label className="field"><span>{g('للتأكيد اكتبي: ')}<b style={{ userSelect: 'all' }}>{req.word}</b></span>
+            <input className="input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
+          </label>
+        )}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={() => req.resolve(false)}>لأ</button>
-          <button className="btn danger" autoFocus onClick={() => req.resolve(true)}>أيوه، كمّلي</button>
+          <button className="btn danger" autoFocus={!req.word} disabled={!ready} onClick={() => req.resolve(true)}>{g('أيوه، كمّلي')}</button>
         </div>
       </div>
     </Overlay>

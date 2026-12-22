@@ -1,39 +1,14 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { create } from 'zustand'
-import { createJSONStorage, persist } from 'zustand/middleware'
 import { useStore, useUI } from '../lib/store'
-import { assistantContext, localAssistant, whenLabel, type AssistantAction, type AssistantData, type AssistantReply } from '../lib/assistant'
+import { assistantContext, isComplex, localAssistant, whenLabel, type AssistantAction, type AssistantData } from '../lib/assistant'
+import { useChat, type Msg } from '../lib/chat'
 import { askOnline, onlineAssistantReady } from '../lib/sync'
 import { PRIORITY_LABEL, STATUS_LABEL, uid } from '../lib/utils'
 import type { Priority, TaskStatus } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
 import { Icon } from '../components/Icon'
-
-interface Msg extends Partial<AssistantReply> {
-  id: string
-  role: 'user' | 'assistant'
-  text: string
-  at: string
-  done?: number[] // indexes of actions already applied
-  online?: boolean
-}
-
-const safeStorage = createJSONStorage(() => {
-  try { localStorage.setItem('__t', '1'); localStorage.removeItem('__t'); return localStorage } catch { return sessionStorage }
-})
-
-const useChat = create<{ msgs: Msg[]; add: (m: Msg) => void; patch: (id: string, p: Partial<Msg>) => void; clear: () => void }>()(
-  persist(
-    (set) => ({
-      msgs: [],
-      add: (m) => set((s) => ({ msgs: [...s.msgs, m].slice(-60) })),
-      patch: (id, p) => set((s) => ({ msgs: s.msgs.map((m) => (m.id === id ? { ...m, ...p } : m)) })),
-      clear: () => set({ msgs: [] }),
-    }),
-    { name: 'madar-chat', storage: safeStorage },
-  ),
-)
+import { g } from '../lib/words'
 
 const STARTERS = ['ملخص النهارده', 'إيه المتأخر عليا؟', 'مين متأخر في الفريق؟', 'ضيفي مهمة بكرة الساعة 3', 'درجة التزامي', 'عندي إيه الأسبوع ده؟']
 
@@ -56,7 +31,7 @@ function cleanActions(rows: Record<string, string | null>[], d: AssistantData): 
     } else if (r.type === 'set_status' && d.tasks.some((t) => t.id === r.taskId) && ['todo', 'doing', 'review', 'done'].includes(r.status ?? '')) {
       out.push({ type: 'set_status', taskId: r.taskId!, status: r.status as TaskStatus })
     } else if (r.type === 'open' && r.path && /^\/[a-z]*$/.test(r.path)) {
-      out.push({ type: 'open', path: r.path, label: r.label || 'افتحي' })
+      out.push({ type: 'open', path: r.path, label: r.label || g('افتحي') })
     }
   }
   return out
@@ -81,7 +56,10 @@ export function Assistant() {
   const [listening, setListening] = useState(false)
   const recRef = useRef<SR | null>(null)
   const endRef = useRef<HTMLDivElement>(null)
-  const online = onlineAssistantReady()
+  const ready = onlineAssistantReady()
+  const agreed = useChat((s) => s.online)
+  const setAgreed = useChat((s) => s.setOnline)
+  const online = ready && agreed === 'yes'
 
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' }) }, [msgs.length, thinking])
 
@@ -92,7 +70,9 @@ export function Assistant() {
     add({ id: uid('m_'), role: 'user', text: question, at: new Date().toISOString() })
     const d = snapshot()
     const local = localAssistant(question, d)
-    if (!local.unsure) { add({ id: uid('m_'), role: 'assistant', ...local, at: new Date().toISOString() }); return }
+    // changes stay on the device's own rules; questions that need thinking go to Claude, with the local answer as a fallback
+    const changes = local.actions?.some((a) => a.type !== 'open')
+    if (!local.unsure && (!online || changes || !isComplex(question))) { add({ id: uid('m_'), role: 'assistant', ...local, at: new Date().toISOString() }); return }
     if (online) {
       setThinking(true)
       try {
@@ -121,7 +101,7 @@ export function Assistant() {
   }
 
   const listen = () => {
-    if (!SpeechRec) return toast({ title: 'المتصفح ده مش بيدعم الكلام', body: 'جربي Chrome، أو اكتبي', tone: 'warn' })
+    if (!SpeechRec) return toast({ title: 'المتصفح ده مش بيدعم الكلام', body: g('جربي Chrome، أو اكتبي'), tone: 'warn' })
     if (listening) { recRef.current?.stop(); return }
     const rec = new SpeechRec()
     rec.lang = 'ar-EG'
@@ -133,7 +113,7 @@ export function Assistant() {
       finalText = r.map((x) => x[0].transcript).join(' ')
       setText(finalText)
     }
-    rec.onerror = (e) => { if (e.error === 'not-allowed') toast({ title: 'اسمحي للمايك من إعدادات المتصفح', tone: 'warn' }) }
+    rec.onerror = (e) => { if (e.error === 'not-allowed') toast({ title: g('اسمحي للمايك من إعدادات المتصفح'), tone: 'warn' }) }
     rec.onend = () => { setListening(false); if (finalText.trim()) send(finalText) }
     recRef.current = rec
     setListening(true)
@@ -143,7 +123,7 @@ export function Assistant() {
   const actionLabel = (a: AssistantAction) => {
     if (a.type === 'create_task') {
       const who = users.find((u) => u.id === a.assigneeId)
-      return `${a.title} · ${who?.id === me ? 'ليكي' : who?.name ?? ''} · ${companies.find((c) => c.id === a.companyId)?.short ?? ''}${a.dueAt ? ` · ${whenLabel(new Date(a.dueAt))}` : ''}${a.priority !== 'medium' ? ` · ${PRIORITY_LABEL[a.priority]}` : ''}`
+      return `${a.title} · ${who?.id === me ? g('ليكي') : who?.name ?? ''} · ${companies.find((c) => c.id === a.companyId)?.short ?? ''}${a.dueAt ? ` · ${whenLabel(new Date(a.dueAt))}` : ''}${a.priority !== 'medium' ? ` · ${PRIORITY_LABEL[a.priority]}` : ''}`
     }
     if (a.type === 'set_status') return `${tasks.find((t) => t.id === a.taskId)?.title ?? ''} ← ${STATUS_LABEL[a.status]}`
     return a.label
@@ -155,19 +135,30 @@ export function Assistant() {
         <span className="ai-orb" aria-hidden="true"><Icon name="sparkle" size={20} /></span>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontWeight: 700 }}>مساعد مدار</div>
-          <div className="muted" style={{ fontSize: 12 }}>{online ? 'بيفهم أي سؤال (أونلاين)، والأوامر السريعة على الجهاز' : 'بيشتغل على الجهاز ده، من غير نت'}</div>
+          <div className="muted" style={{ fontSize: 12 }}>{online ? 'بيفهم أي سؤال (أونلاين مع Claude)، والأوامر السريعة على الجهاز' : 'بيشتغل على الجهاز ده بس'}</div>
         </div>
+        {ready && agreed && <button className="btn ghost sm" onClick={() => setAgreed(agreed === 'yes' ? 'no' : 'yes')}>{agreed === 'yes' ? g('اقفلي الأونلاين') : g('شغّلي الأونلاين')}</button>}
         {msgs.length > 0 && <button className="btn ghost sm" onClick={clear}>محادثة جديدة</button>}
       </div>
 
       <div className="chat-body" aria-live="polite">
+        {ready && agreed === null && (
+          <div className="card stack" style={{ gap: 10 }}>
+            <div style={{ fontWeight: 600 }}>{g('تحبي المساعد يستعين بـ Claude؟')}</div>
+            <div className="soft" style={{ fontSize: 14 }}>{g('عشان يجاوب الأسئلة الصعبة، سؤالك وأسماء المهام والناس اللي بتشوفيهم في مدار بيتبعتوا لـ Claude (شركة Anthropic). من غيره المساعد بيشتغل على الجهاز ده بس، بالأوامر البسيطة.')}</div>
+            <div className="row wrap">
+              <button className="btn primary sm" onClick={() => setAgreed('yes')}>موافقة</button>
+              <button className="btn ghost sm" onClick={() => setAgreed('no')}>لأ، على الجهاز بس</button>
+            </div>
+          </div>
+        )}
         {msgs.length === 0 && (
           <div className="chat-empty stack" style={{ gap: 14, alignItems: 'center', textAlign: 'center' }}>
             <span className="ai-orb lg" aria-hidden="true"><Icon name="sparkle" size={30} /></span>
             <h2>أهلاً، أنا مساعدك في مدار</h2>
-            <p className="soft" style={{ margin: 0, maxWidth: 420 }}>اسأليني عن يومك والمتأخر، أو قوليلي "ضيفي مهمة…" بالكلام العادي، أو دوسي على المايك واتكلمي.</p>
+            <p className="soft" style={{ margin: 0, maxWidth: 420 }}>{g('اسأليني عن يومك والمتأخر، أو قوليلي "ضيفي مهمة…" بالكلام العادي، أو دوسي على المايك واتكلمي.')}</p>
             <div className="chips" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
-              {STARTERS.map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}
+              {STARTERS.map(g).map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}
             </div>
           </div>
         )}
@@ -192,10 +183,10 @@ export function Assistant() {
                         ) : (
                           <div className="row" style={{ gap: 6 }}>
                             <button className="btn primary sm" onClick={() => run(m, a, i)}>
-                              {a.type === 'create_task' ? 'أضيفيها' : a.type === 'set_status' ? 'أيوه' : a.label}
+                              {a.type === 'create_task' ? g('أضيفيها') : a.type === 'set_status' ? 'أيوه' : a.label}
                             </button>
                             {a.type === 'create_task' && (
-                              <button className="btn ghost sm" onClick={() => { openNewTask({ companyId: a.companyId, title: a.title, dueAt: a.dueAt, priority: a.priority, assigneeId: a.assigneeId }); patch(m.id, { done: [...(m.done ?? []), i] }) }}>عدّلي الأول</button>
+                              <button className="btn ghost sm" onClick={() => { openNewTask({ companyId: a.companyId, title: a.title, dueAt: a.dueAt, priority: a.priority, assigneeId: a.assigneeId }); patch(m.id, { done: [...(m.done ?? []), i] }) }}>{g('عدّلي الأول')}</button>
                             )}
                           </div>
                         )}
@@ -217,11 +208,11 @@ export function Assistant() {
       </div>
 
       <form className="chat-input row" onSubmit={(e) => { e.preventDefault(); send(text) }}>
-        <button type="button" className={`btn icon ${listening ? 'primary listening' : 'ghost'}`} onClick={listen} aria-label={listening ? 'وقفي التسجيل' : 'اتكلمي'} title="اتكلمي">
+        <button type="button" className={`btn icon ${listening ? 'primary listening' : 'ghost'}`} onClick={listen} aria-label={listening ? g('وقفي التسجيل') : g('اتكلمي')} title={g('اتكلمي')}>
           <Icon name="mic" size={20} />
         </button>
-        <input className="input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? 'سامعاكي…' : 'اكتبي أو اتكلمي… مثلاً: ضيفي اجتماع بكرة الساعة 11'} aria-label="رسالتك" />
-        <button className="btn primary icon" disabled={!text.trim() || thinking} aria-label="ابعتي"><Icon name="send" size={20} /></button>
+        <input className="input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? g('سامعاكي…') : g('اكتبي أو اتكلمي… مثلاً: ضيفي اجتماع بكرة الساعة 11')} aria-label="رسالتك" />
+        <button className="btn primary icon" disabled={!text.trim() || thinking} aria-label={g('ابعتي')}><Icon name="send" size={20} /></button>
       </form>
     </div>
   )

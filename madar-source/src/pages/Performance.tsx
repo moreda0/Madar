@@ -1,18 +1,21 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ask, useStore, useUI } from '../lib/store'
-import { managedUnits, roleIn, useMyCompanies, useUserMap } from '../lib/access'
+import { roleIn, teamOf, useMyCompanies, useUserMap } from '../lib/access'
 import type { Company, ID, Kpi, KpiPeriod, Membership, RatingCriterion, ReviewGrade, ReviewRecommendation, Role } from '../lib/types'
 import {
   CRITERIA,
   GRADE_COLOR,
   GRADE_LABEL,
   kpiAchievement,
+  kpiEnded,
+  kpiPeriodKey,
   kpiRollup,
   lastMonths,
   monthKey,
   monthLabel,
   monthScore,
   PERIOD_LABEL,
+  periodLabel,
   personalKpiAchievement,
   ratingAvg,
   RECOMMENDATION_LABEL,
@@ -20,10 +23,12 @@ import {
   shiftMonth,
   suggestGrade,
   yearAverage,
+  yearKpiAchievement,
 } from '../lib/performance'
 import { fmtShortDate, ROLE_LABEL, UNIT_LABEL } from '../lib/utils'
-import { Avatar, Empty, Overlay } from '../components/ui'
+import { Avatar, Empty, Overlay, Stars } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { g } from '../lib/words'
 
 type Tab = 'me' | 'team' | 'kpis' | 'promotions'
 
@@ -34,14 +39,7 @@ function useLeadScope(companyId?: ID) {
   const memberships = useStore((s) => s.memberships)
   return useMemo(() => {
     if (!companyId) return { role: null as Role | null, team: [] as Membership[] }
-    const role = roleIn(memberships, me, companyId)
-    const members = memberships.filter((m) => m.companyId === companyId && m.userId !== me)
-    if (role === 'admin') return { role, team: members }
-    if (role === 'manager') {
-      const mine = managedUnits(units, memberships, me, companyId)
-      return { role, team: members.filter((m) => m.unitId && mine.has(m.unitId)) }
-    }
-    return { role, team: [] }
+    return { role: roleIn(memberships, me, companyId), team: teamOf({ units, memberships }, me, companyId) }
   }, [companyId, me, units, memberships])
 }
 
@@ -56,7 +54,7 @@ export function Performance() {
   const [tab, setTab] = useState<Tab>('me')
   const pendingPromos = useStore((s) => s.promotions.filter((p) => p.companyId === company?.id && p.status === 'proposed').length)
 
-  if (!company) return <div className="card"><Empty icon="chart" title="ضيفي شركة الأول من الهيكل التنظيمي" /></div>
+  if (!company) return <div className="card"><Empty icon="chart" title={g('ضيفي شركة الأول من الهيكل التنظيمي')} /></div>
   const lead = role === 'admin' || role === 'manager'
 
   return (
@@ -82,7 +80,7 @@ export function Performance() {
 
       {tab === 'me' && <PersonPanel company={company} userId={me} self />}
       {tab === 'team' && lead && <TeamPanel company={company} team={team} />}
-      {tab === 'kpis' && <KpiPanel company={company} canManage={lead} />}
+      {tab === 'kpis' && <KpiPanel company={company} role={role} />}
       {tab === 'promotions' && lead && <PromotionsPanel company={company} isAdmin={role === 'admin'} />}
     </div>
   )
@@ -108,7 +106,7 @@ function PersonPanel({ company, userId, self }: { company: Company; userId: ID; 
   const myKpis = kpis.filter((k) => k.companyId === company.id && k.ownerUserId === userId)
   const kpiAvg = personalKpiAchievement(kpis, userId, company.id)
   const year = new Date().getFullYear()
-  const review = reviews.find((r) => r.userId === userId && r.companyId === company.id && r.year === year)
+  const myReviews = reviews.filter((r) => r.userId === userId && r.companyId === company.id && r.year >= year - 1).sort((a, b) => b.year - a.year)
   const promos = promotions.filter((p) => p.userId === userId && p.companyId === company.id)
   const isCurrent = month === monthKey()
   const grade = cur.score !== null ? suggestGrade(cur.score) : null
@@ -144,7 +142,7 @@ function PersonPanel({ company, userId, self }: { company: Company; userId: ID; 
           </div>
           <div className="muted" style={{ fontSize: 12 }}>
             {grade ? <>المستوى: <b style={{ color: GRADE_COLOR[grade] }}>{GRADE_LABEL[grade]}</b>. </> : null}
-            البنود اللي مفيهاش بيانات الشهر ده مش بتتحسب عليكي، ووزنها بيتوزع على الباقي.
+            {g('البنود اللي مفيهاش بيانات الشهر ده مش بتتحسب عليكي، ووزنها بيتوزع على الباقي.')}
           </div>
         </div>
 
@@ -180,7 +178,7 @@ function PersonPanel({ company, userId, self }: { company: Company; userId: ID; 
               {rating.note && <p className="soft" style={{ margin: 0, fontSize: 14 }}>"{rating.note}"</p>}
             </>
           ) : (
-            <span className="muted" style={{ fontSize: 14 }}>{self ? 'مديرك لسه ما قيّمكيش الشهر ده.' : 'لسه ما اتقيمش الشهر ده.'}</span>
+            <span className="muted" style={{ fontSize: 14 }}>{self ? g('مديرك لسه ما قيّمكيش الشهر ده.') : 'لسه ما اتقيمش الشهر ده.'}</span>
           )}
         </div>
 
@@ -191,9 +189,9 @@ function PersonPanel({ company, userId, self }: { company: Company; userId: ID; 
         </div>
       </div>
 
-      {(review || promos.length > 0) && (
+      {(myReviews.length > 0 || promos.length > 0) && (
         <div className="grid grid-2" style={{ alignItems: 'start' }}>
-          {review && <ReviewCard review={review} />}
+          {myReviews.map((r) => <ReviewCard key={r.id} review={r} />)}
           {promos.length > 0 && (
             <div className="card stack">
               <h3>الترقيات</h3>
@@ -249,23 +247,6 @@ function HistoryChart({ points }: { points: { k: string; s: number | null }[] })
         )
       })}
     </svg>
-  )
-}
-
-export function Stars({ value, onChange, size = 18, label }: { value: number; onChange?: (v: number) => void; size?: number; label?: string }) {
-  return (
-    <span className="row" style={{ gap: 2 }} role={onChange ? 'radiogroup' : 'img'} aria-label={label ?? `${value} من 5`}>
-      {[1, 2, 3, 4, 5].map((n) =>
-        onChange ? (
-          <button key={n} type="button" role="radio" aria-checked={value === n} aria-label={`${n} من 5`} onClick={() => onChange(n)}
-            style={{ background: 'none', border: 0, padding: 4, cursor: 'pointer', color: n <= value ? '#B45309' : 'rgba(139,76,168,0.25)' }}>
-            <svg width={size + 6} height={size + 6} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" /></svg>
-          </button>
-        ) : (
-          <svg key={n} width={size} height={size} viewBox="0 0 24 24" fill={n <= value ? '#B45309' : 'rgba(139,76,168,0.2)'} aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1L3.2 9.5l6.1-.9z" /></svg>
-        ),
-      )}
-    </span>
   )
 }
 
@@ -335,7 +316,7 @@ function TeamPanel({ company, team }: { company: Company; team: Membership[] }) 
                     <td>{rated ? <span className="pill" style={{ background: 'rgba(21,128,61,.10)', color: 'var(--green-2)' }}><Icon name="check" size={12} /> اتقيّم</span> : <span className="pill" style={{ background: 'rgba(180,83,9,.10)', color: 'var(--amber)' }}>لسه</span>}</td>
                     <td>
                       <div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
-                        <button className="btn sm" onClick={() => setModal({ kind: 'rate', userId: m.userId })}><Icon name="star" size={15} /> {rated ? 'عدّلي' : 'قيّمي'}</button>
+                        <button className="btn sm" onClick={() => setModal({ kind: 'rate', userId: m.userId })}><Icon name="star" size={15} /> {rated ? g('عدّلي') : g('قيّمي')}</button>
                         <button className="btn ghost icon sm" title="التقييم السنوي" aria-label={`التقييم السنوي لـ ${u?.name}`} onClick={() => setModal({ kind: 'review', userId: m.userId })} style={reviewed ? { color: 'var(--green-2)' } : undefined}><Icon name="review" size={17} /></button>
                         <button className="btn ghost icon sm" title="اقتراح ترقية" aria-label={`اقتراح ترقية لـ ${u?.name}`} onClick={() => setModal({ kind: 'promote', userId: m.userId })}><Icon name="trophy" size={17} /></button>
                       </div>
@@ -346,7 +327,7 @@ function TeamPanel({ company, team }: { company: Company; team: Membership[] }) 
             </tbody>
           </table>
         </div>
-        <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>الدرجة بتتحسب لوحدها من المهام والحضور وتقييمك. دوسي على أي اسم عشان تشوفي التفاصيل.</div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>{g('الدرجة بتتحسب لوحدها من المهام والحضور وتقييمك. دوسي على أي اسم عشان تشوفي التفاصيل.')}</div>
       </div>
 
       {modal?.kind === 'rate' && <RateModal company={company} userId={modal.userId} onClose={() => setModal(null)} />}
@@ -371,23 +352,32 @@ function TeamPanel({ company, team }: { company: Company; team: Membership[] }) 
 
 function RateModal({ company, userId, onClose }: { company: Company; userId: ID; onClose: () => void }) {
   const me = useStore((s) => s.currentUserId)!
-  const existing = useStore((s) => s.ratings.find((r) => r.userId === userId && r.companyId === company.id && r.month === monthKey()))
+  const ratings = useStore((s) => s.ratings)
+  const ratingOf = (m: string) => ratings.find((r) => r.userId === userId && r.companyId === company.id && r.month === m)
+  const months = lastMonths(3).reverse()
+  // the first week of a month is usually for closing the one before
+  const [month, setMonth] = useState(() => (new Date().getDate() <= 7 && !ratingOf(months[1]) ? months[1] : months[0]))
+  const existing = ratingOf(month)
   const rateMonth = useStore((s) => s.rateMonth)
   const toast = useUI((s) => s.toast)
   const users = useUserMap()
   const [scores, setScores] = useState<Record<RatingCriterion, number>>(existing?.scores ?? { quality: 0, speed: 0, teamwork: 0, initiative: 0, discipline: 0 })
   const [note, setNote] = useState(existing?.note ?? '')
+  const pickMonth = (m: string) => { const r = ratingOf(m); setMonth(m); setScores(r?.scores ?? { quality: 0, speed: 0, teamwork: 0, initiative: 0, discipline: 0 }); setNote(r?.note ?? '') }
   const complete = CRITERIA.every((c) => scores[c.key] > 0)
   return (
     <Overlay onClose={onClose} label="تقييم شهري">
       <form className="stack" style={{ gap: 14 }} onSubmit={(e) => {
         e.preventDefault()
         if (!complete) return
-        rateMonth({ companyId: company.id, userId, raterId: me, month: monthKey(), scores, note: note.trim() || undefined })
+        rateMonth({ companyId: company.id, userId, raterId: me, month, scores, note: note.trim() || undefined })
         toast({ title: `اتسجل تقييم ${users[userId]?.name.split(' ')[0]}`, tone: 'ok' })
         onClose()
       }}>
-        <div className="row"><Avatar user={users[userId]} /><div><h2>تقييم {users[userId]?.name}</h2><div className="muted" style={{ fontSize: 13 }}>{monthLabel(monthKey())} · {company.short}</div></div></div>
+        <div className="row"><Avatar user={users[userId]} /><div><h2>تقييم {users[userId]?.name}</h2><div className="muted" style={{ fontSize: 13 }}>{company.short}</div></div></div>
+        <label className="field"><span>عن شهر</span>
+          <select className="select" value={month} onChange={(e) => pickMonth(e.target.value)}>{months.map((m) => <option key={m} value={m}>{monthLabel(m)}{ratingOf(m) ? ' (اتقيّم)' : ''}</option>)}</select>
+        </label>
         {CRITERIA.map((c) => (
           <div key={c.key} className="row wrap" style={{ justifyContent: 'space-between' }}>
             <span>{c.label}</span>
@@ -397,14 +387,21 @@ function RateModal({ company, userId, onClose }: { company: Company; userId: ID;
         <label className="field"><span>ملاحظة (هتوصله)</span><textarea className="textarea" value={note} onChange={(e) => setNote(e.target.value)} placeholder="مثلاً: شغل ممتاز في عرض الساحل، محتاج يركز في مواعيد التسليم" /></label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary" disabled={!complete}>احفظي التقييم</button>
+          <button className="btn primary" disabled={!complete}>{g('احفظي التقييم')}</button>
         </div>
       </form>
     </Overlay>
   )
 }
 
-function ReviewModal({ company, userId, onClose, onPromote }: { company: Company; userId: ID; onClose: () => void; onPromote: () => void }) {
+function ReviewModal(props: { company: Company; userId: ID; onClose: () => void; onPromote: () => void }) {
+  const now = new Date()
+  // January to March is when last year gets reviewed
+  const [year, setYear] = useState(now.getMonth() < 3 ? now.getFullYear() - 1 : now.getFullYear())
+  return <ReviewForm key={year} {...props} year={year} setYear={setYear} />
+}
+
+function ReviewForm({ company, userId, onClose, onPromote, year, setYear }: { company: Company; userId: ID; onClose: () => void; onPromote: () => void; year: number; setYear: (y: number) => void }) {
   const me = useStore((s) => s.currentUserId)!
   const tasks = useStore((s) => s.tasks)
   const attendance = useStore((s) => s.attendance)
@@ -412,13 +409,13 @@ function ReviewModal({ company, userId, onClose, onPromote }: { company: Company
   const leaves = useStore((s) => s.leaves)
   const ratings = useStore((s) => s.ratings)
   const kpis = useStore((s) => s.kpis)
-  const year = new Date().getFullYear()
+  const thisYear = new Date().getFullYear()
   const existing = useStore((s) => s.reviews.find((r) => r.userId === userId && r.companyId === company.id && r.year === year))
   const saveReview = useStore((s) => s.saveReview)
   const toast = useUI((s) => s.toast)
   const users = useUserMap()
   const avgScore = yearAverage({ tasks, attendance, ratings, companies, leaves }, userId, company.id, year)
-  const kpiAch = personalKpiAchievement(kpis, userId, company.id)
+  const kpiAch = yearKpiAchievement(kpis, userId, company.id, year)
   const blended = avgScore === null ? kpiAch : kpiAch === null ? avgScore : Math.round(avgScore * 0.7 + kpiAch * 0.3)
   const [grade, setGrade] = useState<ReviewGrade>(existing?.grade ?? suggestGrade(blended))
   const [rec, setRec] = useState<ReviewRecommendation>(existing?.recommendation ?? (blended !== null && blended >= 88 ? 'promotion' : blended !== null && blended >= 78 ? 'raise' : blended !== null && blended < 60 ? 'improve' : 'keep'))
@@ -434,7 +431,10 @@ function ReviewModal({ company, userId, onClose, onPromote }: { company: Company
         if (rec === 'promotion' && !existing) onPromote()
         else onClose()
       }}>
-        <div className="row"><Avatar user={users[userId]} /><div><h2>التقييم السنوي {year}</h2><div className="muted" style={{ fontSize: 13 }}>{users[userId]?.name} · {company.short}</div></div></div>
+        <div className="row"><Avatar user={users[userId]} /><div><h2>التقييم السنوي {year}</h2><div className="muted" style={{ fontSize: 13 }}>{users[userId]?.name} · {company.short}</div></div>
+          <span className="spacer" />
+          <select className="select" style={{ width: 'auto' }} value={year} onChange={(e) => setYear(Number(e.target.value))} aria-label="السنة">{[thisYear, thisYear - 1].map((y) => <option key={y} value={y}>{y}</option>)}</select>
+        </div>
         <div className="grid grid-3" style={{ gap: 10 }}>
           <div className="card stat" style={{ padding: 12 }}><span className="v" style={{ color: scoreTone(avgScore), fontSize: 24 }}>{avgScore ?? '—'}</span><span className="l">متوسط الالتزام</span></div>
           <div className="card stat" style={{ padding: 12 }}><span className="v" style={{ color: scoreTone(kpiAch), fontSize: 24 }}>{kpiAch === null ? '—' : `${kpiAch}%`}</span><span className="l">تحقيق المؤشرات</span></div>
@@ -458,7 +458,7 @@ function ReviewModal({ company, userId, onClose, onPromote }: { company: Company
         <label className="field"><span>محتاج يطوّر</span><textarea className="textarea" value={improvements} onChange={(e) => setImprovements(e.target.value)} /></label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary">{rec === 'promotion' && !existing ? 'احفظي واقترحي الترقية' : 'احفظي'}</button>
+          <button className="btn primary">{rec === 'promotion' && !existing ? g('احفظي واقترحي الترقية') : g('احفظي')}</button>
         </div>
       </form>
     </Overlay>
@@ -501,7 +501,7 @@ function PromoteModal({ company, userId, onClose }: { company: Company; userId: 
   const [toTitle, setToTitle] = useState('')
   const [toRole, setToRole] = useState<Role | ''>('')
   const [reason, setReason] = useState('')
-  const [date, setDate] = useState(next.toISOString().slice(0, 10))
+  const [date, setDate] = useState(next.toLocaleDateString('en-CA'))
   return (
     <Overlay onClose={onClose} label="اقتراح ترقية">
       <form className="stack" style={{ gap: 14 }} onSubmit={(e) => {
@@ -512,7 +512,7 @@ function PromoteModal({ company, userId, onClose }: { company: Company; userId: 
           // an admin's own proposal is approved on the spot
           const p = useStore.getState().promotions[0]
           decide(p.id, true, me)
-          toast({ title: 'اتعتمدت الترقية', body: `${users[userId]?.name} بقى ${toTitle.trim()}`, tone: 'ok' })
+          toast({ title: 'اتعتمدت الترقية', body: `${users[userId]?.name}: ${toTitle.trim()}${useStore.getState().promotions.find((x) => x.id === p.id)?.pendingApply ? `، من ${date}` : ''}`, tone: 'ok' })
         } else toast({ title: 'اتبعت اقتراح الترقية للمدير العام', tone: 'ok' })
         onClose()
       }}>
@@ -530,7 +530,7 @@ function PromoteModal({ company, userId, onClose }: { company: Company; userId: 
         <label className="field"><span>السبب</span><textarea className="textarea" value={reason} onChange={(e) => setReason(e.target.value)} placeholder="إنجازات أو أرقام تبرر الترقية" /></label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary" disabled={!toTitle.trim() || !reason.trim()}>{myRole === 'admin' ? 'اعتمدي الترقية' : 'ابعتي الاقتراح'}</button>
+          <button className="btn primary" disabled={!toTitle.trim() || !reason.trim()}>{myRole === 'admin' ? g('اعتمدي الترقية') : g('ابعتي الاقتراح')}</button>
         </div>
       </form>
     </Overlay>
@@ -547,7 +547,7 @@ function PromoRow({ p, actions }: { p: import('../lib/types').Promotion; actions
         <div style={{ fontWeight: 600 }}>{users[p.userId]?.name}</div>
         <div style={{ fontSize: 14 }}><span className="muted">{p.fromTitle ?? '—'}</span> ← <b style={{ color: 'var(--cyan-2)' }}>{p.toTitle}</b>{p.toRole ? <span className="muted"> ({ROLE_LABEL[p.toRole]})</span> : null}</div>
         <div className="soft" style={{ fontSize: 13, marginTop: 4 }}>{p.reason}</div>
-        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>اقترحها {users[p.proposedBy]?.name} · تبدأ <span className="num">{p.effectiveDate}</span></div>
+        <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>اقترحها {users[p.proposedBy]?.name} · {p.pendingApply ? 'هتبدأ لوحدها يوم' : 'من'} <span className="num">{p.effectiveDate}</span></div>
       </div>
       <div className="col" style={{ alignItems: 'flex-end', gap: 8 }}>
         <span className="pill" style={{ background: 'rgba(139,76,168,.08)', color: st.c }}>{st.t}</span>
@@ -567,12 +567,12 @@ function PromotionsPanel({ company, isAdmin }: { company: Company; isAdmin: bool
   return (
     <div className="stack" style={{ gap: 16, maxWidth: 860 }}>
       <h3>مستنية اعتماد</h3>
-      {pending.length === 0 && <span className="muted" style={{ fontSize: 14 }}>مفيش اقتراحات جديدة. اقترحي ترقية من تبويب الفريق.</span>}
+      {pending.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{g('مفيش اقتراحات جديدة. اقترحي ترقية من تبويب الفريق.')}</span>}
       {pending.map((p) => (
         <PromoRow key={p.id} p={p} actions={isAdmin && (
           <div className="row" style={{ gap: 6 }}>
-            <button className="btn ghost sm" onClick={() => { decide(p.id, false, me); toast({ title: 'اترفض الاقتراح' }) }}>ارفضي</button>
-            <button className="btn primary sm" onClick={() => { decide(p.id, true, me); toast({ title: 'اتعتمدت الترقية', tone: 'ok' }) }}>اعتمدي</button>
+            <button className="btn ghost sm" onClick={() => { decide(p.id, false, me); toast({ title: 'اترفض الاقتراح' }) }}>{g('ارفضي')}</button>
+            <button className="btn primary sm" onClick={() => { decide(p.id, true, me); toast({ title: 'اتعتمدت الترقية', tone: 'ok' }) }}>{g('اعتمدي')}</button>
           </div>
         )} />
       ))}
@@ -584,16 +584,30 @@ function PromotionsPanel({ company, isAdmin }: { company: Company; isAdmin: bool
 
 /* ---------- KPIs ---------- */
 
-function KpiLine({ k, all, onEdit, onAddChild, canUpdate }: { k: Kpi; all: Kpi[]; onEdit?: () => void; onAddChild?: () => void; canUpdate?: boolean }) {
+function KpiLine({ k, all, onEdit, onAddChild, access }: { k: Kpi; all: Kpi[]; onEdit?: () => void; onAddChild?: () => void; /** edit = sets the number; propose = its owner, sends it for approval */ access?: 'edit' | 'propose' }) {
+  const me = useStore((s) => s.currentUserId)!
   const updateKpi = useStore((s) => s.updateKpi)
+  const propose = useStore((s) => s.proposeKpi)
+  const decide = useStore((s) => s.decideKpi)
+  const startPeriod = useStore((s) => s.startKpiPeriod)
+  const toast = useUI((s) => s.toast)
+  const ended = kpiEnded(k)
   const users = useUserMap()
   const units = useStore((s) => s.units)
   const hasKids = all.some((x) => x.parentId === k.id)
   const ach = kpiRollup(k, all)
   const own = kpiAchievement(k)
   const owner = k.ownerUserId ? users[k.ownerUserId]?.name : k.ownerUnitId ? units.find((u) => u.id === k.ownerUnitId)?.name : 'الشركة كلها'
-  const [val, setVal] = useState(String(k.current))
-  useEffect(() => setVal(String(k.current)), [k.current])
+  const shown = access === 'propose' ? k.proposed ?? k.current : k.current
+  const [val, setVal] = useState(String(shown))
+  useEffect(() => setVal(String(shown)), [shown])
+  const save = () => {
+    const n = Number(val)
+    if (!val.trim() || Number.isNaN(n)) { setVal(String(shown)); return }
+    if (n === shown) return
+    if (access === 'edit') updateKpi(k.id, { current: n })
+    else { propose(k.id, n, me); toast({ title: 'الرقم راح لمديرك', body: 'هيتحسب أول ما يعتمده', tone: 'ok' }) }
+  }
   return (
     <div style={{ padding: '10px 12px', borderRadius: 14, background: 'var(--panel)', border: '1px solid var(--line)' }}>
       <div className="row wrap" style={{ gap: 8 }}>
@@ -608,11 +622,11 @@ function KpiLine({ k, all, onEdit, onAddChild, canUpdate }: { k: Kpi; all: Kpi[]
       <div className="row wrap" style={{ fontSize: 12, gap: 8 }}>
         <span className="muted">{owner}</span>
         <span className="spacer" />
-        {canUpdate && !hasKids ? (
+        {access && !hasKids ? (
           <label className="row" style={{ gap: 4 }}>
             <span className="muted">الحالي</span>
             <input className="input num" style={{ width: 90, minHeight: 32, padding: '4px 8px' }} inputMode="decimal" value={val} aria-label={`القيمة الحالية لـ ${k.title}`}
-              onChange={(e) => setVal(e.target.value)} onBlur={() => { const n = Number(val); if (!Number.isNaN(n)) updateKpi(k.id, { current: n }); else setVal(String(k.current)) }} />
+              onChange={(e) => setVal(e.target.value)} onBlur={save} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} />
           </label>
         ) : (
           <span className="num soft">{k.current}</span>
@@ -622,12 +636,39 @@ function KpiLine({ k, all, onEdit, onAddChild, canUpdate }: { k: Kpi; all: Kpi[]
         {onAddChild && <button className="btn ghost icon sm" onClick={onAddChild} aria-label={`مؤشر فرعي تحت ${k.title}`} title="مؤشر فرعي"><Icon name="plus" size={15} /></button>}
         {onEdit && <button className="btn ghost icon sm" onClick={onEdit} aria-label={`تعديل ${k.title}`} title="تعديل"><Icon name="edit" size={15} /></button>}
       </div>
+      {k.proposed !== undefined && (
+        <div className="row wrap" style={{ fontSize: 13, gap: 8, marginTop: 8 }}>
+          <span style={{ color: 'var(--amber)', flex: 1 }}>رقم جديد مستني اعتماد: <b className="num">{k.proposed}</b> (المعتمد <span className="num">{k.current}</span>)</span>
+          {access === 'edit' && <><button className="btn primary sm" onClick={() => decide(k.id, true, me)}>{g('اعتمدي')}</button><button className="btn ghost sm" onClick={() => decide(k.id, false, me)}>{g('ارفضي')}</button></>}
+        </div>
+      )}
+      {ended && (
+        <div className="row wrap" style={{ fontSize: 13, gap: 8, marginTop: 8 }}>
+          <span style={{ color: 'var(--amber)', flex: 1 }}>الرقم ده لسه بتاع {periodLabel(k.periodKey!)}.</span>
+          {access === 'edit' && <button className="btn sm" onClick={async () => (await ask(`نقفل ${periodLabel(k.periodKey!)} على ${k.current} من ${k.target} ونبدأ ${periodLabel(kpiPeriodKey(k.period))}؟ الرقم القديم هيتحفظ في السجل.`)) && startPeriod(k.id)}>{g('ابدئي ')}{periodLabel(kpiPeriodKey(k.period))}</button>}
+        </div>
+      )}
+      {!!k.history?.length && (
+        <details style={{ fontSize: 12, marginTop: 6 }}>
+          <summary className="muted" style={{ cursor: 'pointer' }}>الفترات اللي فاتت</summary>
+          {[...k.history].reverse().map((h) => (
+            <div key={h.id} className="row" style={{ gap: 8, padding: '3px 0' }}>
+              <span style={{ flex: 1 }}>{periodLabel(h.id)}</span>
+              <span className="num">{h.value} من {h.target}</span>
+              <b className="num">{kpiAchievement({ ...k, current: h.value, target: h.target, valueAt: 'closed' })}%</b>
+            </div>
+          ))}
+        </details>
+      )}
     </div>
   )
 }
 
-function KpiPanel({ company, canManage }: { company: Company; canManage: boolean }) {
+function KpiPanel({ company, role }: { company: Company; role: Role | null }) {
   const me = useStore((s) => s.currentUserId)!
+  const canManage = role === 'admin' || role === 'manager'
+  // a manager's own number is approved by whoever is above them
+  const accessTo = (k: Kpi) => (role === 'admin' ? 'edit' : k.ownerUserId === me ? 'propose' : canManage ? 'edit' : undefined)
   const kpis = useStore((s) => s.kpis).filter((k) => k.companyId === company.id)
   const [edit, setEdit] = useState<null | { kpi?: Kpi; parentId: ID | null }>(null)
   const roots = kpis.filter((k) => !k.parentId || !kpis.some((x) => x.id === k.parentId))
@@ -637,8 +678,8 @@ function KpiPanel({ company, canManage }: { company: Company; canManage: boolean
     const kids = kpis.filter((x) => x.parentId === k.id)
     return (
       <div key={k.id}>
-        <KpiLine k={k} all={kpis} canUpdate={canManage || k.ownerUserId === me}
-          onEdit={canManage ? () => setEdit({ kpi: k, parentId: k.parentId }) : undefined}
+        <KpiLine k={k} all={kpis} access={accessTo(k)}
+          onEdit={accessTo(k) === 'edit' ? () => setEdit({ kpi: k, parentId: k.parentId }) : undefined}
           onAddChild={canManage ? () => setEdit({ parentId: k.id }) : undefined} />
         {kids.length > 0 && <div className="tree-children">{kids.map(node)}</div>}
       </div>
@@ -651,7 +692,7 @@ function KpiPanel({ company, canManage }: { company: Company; canManage: boolean
         <ScoreRing score={overall} size={92} />
         <div style={{ flex: 1, minWidth: 200 }}>
           <h3>أهداف {company.name}</h3>
-          <div className="soft" style={{ fontSize: 13 }}>كل هدف كبير بيتقسم على الإدارات والأفراد، ونسبته بتتحسب من اللي تحته. حدّثي الأرقام وهي هتتجمع لوحدها.</div>
+          <div className="soft" style={{ fontSize: 13 }}>{g('كل هدف كبير بيتقسم على الإدارات والأفراد، ونسبته بتتحسب من اللي تحته. حدّثي الأرقام وهي هتتجمع لوحدها. الرقم اللي صاحب المؤشر يكتبه بيتحسب بعد ما مديره يعتمده.')}</div>
         </div>
         {canManage && <button className="btn primary sm" onClick={() => setEdit({ parentId: null })}><Icon name="plus" size={16} /> هدف جديد</button>}
       </div>
@@ -714,10 +755,10 @@ function KpiModal({ company, kpi, parentId, onClose }: { company: Company; kpi?:
           </select>
         </label>
         <div className="row">
-          {kpi && <button type="button" className="btn danger sm" onClick={async () => { if (await ask(`نمسح "${kpi.title}"؟ المؤشرات اللي تحته هتطلع مستوى لفوق.`)) { removeKpi(kpi.id); onClose() } }}><Icon name="trash" size={16} /> امسحي</button>}
+          {kpi && <button type="button" className="btn danger sm" onClick={async () => { if (await ask(`نمسح "${kpi.title}"؟ المؤشرات اللي تحته هتطلع مستوى لفوق.`)) { removeKpi(kpi.id); onClose() } }}><Icon name="trash" size={16} />{g(' امسحي')}</button>}
           <span className="spacer" />
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary" disabled={!f.title.trim() || !f.target}>{kpi ? 'احفظي' : 'ضيفي'}</button>
+          <button className="btn primary" disabled={!f.title.trim() || !f.target}>{kpi ? g('احفظي') : g('ضيفي')}</button>
         </div>
       </form>
     </Overlay>

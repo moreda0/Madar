@@ -6,6 +6,7 @@ import { fromLocalInput, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_OR
 import { Overlay } from './ui'
 import { Icon } from './Icon'
 import { waNumber } from '../lib/whatsapp'
+import { g } from '../lib/words'
 
 const defaultDue = () => {
   const d = new Date()
@@ -27,7 +28,7 @@ export function NewTaskModal() {
     return (
       <Overlay onClose={close} label="مهمة جديدة">
         <h2>مفيش شركات لسه</h2>
-        <p className="soft">ضيفي شركة الأول من صفحة الهيكل التنظيمي، وبعدها تقدري تضيفي مهام.</p>
+        <p className="soft">{g('ضيفي شركة الأول من صفحة الهيكل التنظيمي، وبعدها تقدري تضيفي مهام.')}</p>
         <button className="btn" onClick={close}>تمام</button>
       </Overlay>
     )
@@ -46,13 +47,13 @@ export function NewTaskModal() {
           remindBefore: 30,
           subtasks: [],
         }}
-        submitLabel="ضيفي المهمة"
+        submitLabel={g('ضيفي المهمة')}
         onCancel={close}
         onSubmit={(t) => {
           const id = addTask(t, me)
           const assignee = useStore.getState().users.find((u) => u.id === t.assigneeId)
           const viaWa = t.assigneeId !== me && !!waNumber(assignee?.phone)
-          toast({ title: 'اتضافت المهمة', body: viaWa ? `ابعتيها لـ ${assignee!.name} على واتساب من الزرار الأخضر` : t.title, tone: 'ok' })
+          toast({ title: 'اتضافت المهمة', body: viaWa ? g`ابعتيها لـ ${assignee!.name} على واتساب من الزرار الأخضر` : t.title, tone: 'ok' })
           close()
           // straight to the task so the WhatsApp button is one tap away
           if (viaWa) useUI.getState().openTask(id)
@@ -163,7 +164,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
             className="input"
             value={newSub}
             onChange={(e) => setNewSub(e.target.value)}
-            placeholder="ضيفي خطوة واضغطي Enter"
+            placeholder={g('ضيفي خطوة واضغطي Enter')}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && newSub.trim()) {
                 e.preventDefault()

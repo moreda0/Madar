@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { assignableUsers, roleIn, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
-import { processMeeting, type MeetingDraft } from '../lib/sync'
+import { DRAFT_KEY, processMeeting, type MeetingDraft } from '../lib/sync'
+import { kvDel, kvGet, kvSet } from '../lib/storage'
 import type { ID, Meeting, MeetingSource, Priority } from '../lib/types'
 import { fmtDay, fmtDuration, fmtTime, fromLocalInput, PRIORITY_LABEL, toLocalInput, uid } from '../lib/utils'
 import { CompanyTag, Empty, Overlay } from '../components/ui'
 import { TaskRow } from '../components/TaskRow'
 import { Icon } from '../components/Icon'
+import { g } from '../lib/words'
 
 type SR = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null; onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null }
 const SpeechRec: (new () => SR) | undefined = (window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR }).SpeechRecognition
@@ -48,21 +50,31 @@ export function Meetings() {
   const users = useUserMap()
   const tasks = useStore((s) => s.tasks)
   const [params, setParams] = useSearchParams()
-  const [creating, setCreating] = useState(false)
+  const [creating, setCreating] = useState<null | { draft: SavedDraft | null }>(null)
+  const [hasDraft, setHasDraft] = useState(false)
+  useEffect(() => { if (!creating) kvGet(DRAFT_KEY).then((d) => setHasDraft(!!d)) }, [creating])
+  const start = async () => setCreating({ draft: await kvGet<SavedDraft>(DRAFT_KEY) })
   const openId = params.get('m')
   const open = list.find((m) => m.id === openId)
 
   return (
     <div className="stack" style={{ gap: 18, maxWidth: 920 }}>
       <div className="page-head">
-        <div className="soft" style={{ fontSize: 14, flex: 1, minWidth: 220 }}>سجّلي الاجتماع أو المكالمة، ومدار يطلّع المحضر ويوزع المهام على كل واحد.</div>
-        <button className="btn primary" onClick={() => setCreating(true)}><Icon name="mic" size={18} /> اجتماع جديد</button>
+        <div className="soft" style={{ fontSize: 14, flex: 1, minWidth: 220 }}>{g('سجّلي الاجتماع أو المكالمة، ومدار يطلّع المحضر ويوزع المهام على كل واحد.')}</div>
+        <button className="btn primary" onClick={start}><Icon name="mic" size={18} /> اجتماع جديد</button>
       </div>
+      {hasDraft && !creating && (
+        <div className="card row wrap" style={{ borderColor: 'var(--amber)' }}>
+          <Icon name="mic" />
+          <span style={{ flex: 1, minWidth: 180 }}>فيه اجتماع لسه متحفظش، كل اللي اتسجل منه موجود على الجهاز ده.</span>
+          <button className="btn sm" onClick={start}>{g('كمّلي عليه')}</button>
+        </div>
+      )}
 
       {list.length === 0 && (
         <div className="card">
           <Empty icon="mic" title="لسه مفيش اجتماعات">
-            <div className="muted" style={{ fontSize: 13, maxWidth: 380 }}>دوسي "اجتماع جديد" وسجّلي، أو ارفعي تسجيل مكالمة، أو ابعتي التسجيل لـ Instinct على الواتساب.</div>
+            <div className="muted" style={{ fontSize: 13, maxWidth: 380 }}>{g('دوسي "اجتماع جديد" وسجّلي، أو ارفعي تسجيل مكالمة، أو ابعتي التسجيل لـ Instinct على الواتساب.')}</div>
           </Empty>
         </div>
       )}
@@ -89,7 +101,7 @@ export function Meetings() {
         )
       })}
 
-      {creating && <NewMeeting onClose={() => setCreating(false)} onSaved={(id) => { setCreating(false); setParams({ m: id }) }} />}
+      {creating && <NewMeeting draft={creating.draft} onClose={() => setCreating(null)} onSaved={(id) => { setCreating(null); setParams({ m: id }) }} />}
       {open && <MeetingView meeting={open} onClose={() => setParams({})} />}
     </div>
   )
@@ -121,7 +133,7 @@ function MeetingView({ meeting: m, onClose }: { meeting: Meeting; onClose: () =>
           <span className="muted num" style={{ fontSize: 13 }}>{fmtDay(m.at)} · {fmtTime(m.at)}{m.durationMin ? ` · ${fmtDuration(m.durationMin)}` : ''}</span>
           <span className="spacer" />
           {canDelete && (
-            <button className="btn ghost icon" aria-label="امسحي الاجتماع" onClick={async () => { if (await ask('نمسح الاجتماع ده؟ المهام اللي طلعت منه هتفضل موجودة.')) { removeMeeting(m.id); onClose() } }}>
+            <button className="btn ghost icon" aria-label={g('امسحي الاجتماع')} onClick={async () => { if (await ask('نمسح الاجتماع ده؟ المهام اللي طلعت منه هتفضل موجودة.')) { removeMeeting(m.id); onClose() } }}>
               <Icon name="trash" />
             </button>
           )}
@@ -153,8 +165,8 @@ function MeetingView({ meeting: m, onClose }: { meeting: Meeting; onClose: () =>
         </section>
 
         <div className="row wrap" style={{ gap: 8 }}>
-          <button className="btn sm" onClick={copy}><Icon name="list" size={16} /> انسخي المحضر</button>
-          <a className="btn sm" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Icon name="whatsapp" size={16} /> ابعتيه واتساب</a>
+          <button className="btn sm" onClick={copy}><Icon name="list" size={16} />{g(' انسخي المحضر')}</button>
+          <a className="btn sm" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Icon name="whatsapp" size={16} />{g(' ابعتيه واتساب')}</a>
         </div>
 
         {m.transcript && (
@@ -172,26 +184,33 @@ function MeetingView({ meeting: m, onClose }: { meeting: Meeting; onClose: () =>
 
 interface DraftTask { key: string; on: boolean; title: string; description: string; assigneeId: string; dueAt: string; priority: Priority }
 
-function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: ID) => void }) {
+/** Kept on the device while working, so a closed page or a dead battery doesn't lose an hour of talk */
+interface SavedDraft {
+  companyId: ID; mode: 'live' | 'upload' | 'text'; step: 'capture' | 'review'; transcript: string; file: File | null; startedAt: string; minutes: number
+  title: string; summary: string; points: string; decisions: string; rows: DraftTask[]
+}
+
+function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onClose: () => void; onSaved: (id: ID) => void }) {
   const me = useStore((s) => s.currentUserId)!
   const s = useStore()
   const toast = useUI((st) => st.toast)
   const companies = useMyCompanies()
   const filter = useUI((st) => st.companyFilter)
-  const [companyId, setCompanyId] = useState<ID>(filter !== 'all' && companies.some((c) => c.id === filter) ? filter : companies[0]?.id ?? '')
-  const [mode, setMode] = useState<'live' | 'upload' | 'text'>('live')
-  const [step, setStep] = useState<'capture' | 'working' | 'review'>('capture')
-  const [transcript, setTranscript] = useState('')
-  const [file, setFile] = useState<File | null>(null)
+  const [companyId, setCompanyId] = useState<ID>(draft && companies.some((c) => c.id === draft.companyId) ? draft.companyId : filter !== 'all' && companies.some((c) => c.id === filter) ? filter : companies[0]?.id ?? '')
+  const [mode, setMode] = useState<'live' | 'upload' | 'text'>(draft?.mode ?? 'live')
+  const [step, setStep] = useState<'capture' | 'working' | 'review'>(draft?.step ?? 'capture')
+  const [transcript, setTranscript] = useState(draft?.transcript ?? '')
+  const [file, setFile] = useState<File | null>(draft?.file ?? null)
+  const [told, setTold] = useState(false)
   const [error, setError] = useState('')
-  const [startedAt, setStartedAt] = useState<string>(new Date().toISOString())
-  const [minutes, setMinutes] = useState(0)
+  const [startedAt, setStartedAt] = useState<string>(draft?.startedAt ?? new Date().toISOString())
+  const [minutes, setMinutes] = useState(draft?.minutes ?? 0)
   // review
-  const [title, setTitle] = useState('')
-  const [summary, setSummary] = useState('')
-  const [points, setPoints] = useState('')
-  const [decisions, setDecisions] = useState('')
-  const [rows, setRows] = useState<DraftTask[]>([])
+  const [title, setTitle] = useState(draft?.title ?? '')
+  const [summary, setSummary] = useState(draft?.summary ?? '')
+  const [points, setPoints] = useState(draft?.points ?? '')
+  const [decisions, setDecisions] = useState(draft?.decisions ?? '')
+  const [rows, setRows] = useState<DraftTask[]>(draft?.rows ?? [])
   const people = assignableUsers(s, me, companyId)
   const members = s.users.filter((u) => s.memberships.some((m) => m.userId === u.id && m.companyId === companyId))
 
@@ -207,10 +226,38 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
   useEffect(() => { if (!recording) return; const i = setInterval(() => setElapsed(Math.floor((Date.now() - t0.current) / 1000)), 1000); return () => clearInterval(i) }, [recording])
   useEffect(() => () => { wantRec.current = false; recRef.current?.stop(); mediaRef.current?.stream.getTracks().forEach((t) => t.stop()) }, [])
 
+  const finished = useRef(false)
+  const latest = useRef<() => SavedDraft>(null!)
+  latest.current = () => ({ companyId, mode, step: step === 'review' ? 'review' : 'capture', transcript, file, startedAt, minutes, title, summary, points, decisions, rows })
+  const keep = (extra: Partial<SavedDraft> = {}) => {
+    if (finished.current) return
+    const d = { ...latest.current(), ...extra }
+    if (d.transcript.trim() || d.file || d.title || d.summary || d.rows.length) kvSet(DRAFT_KEY, d)
+  }
+  const keepRef = useRef(keep)
+  keepRef.current = keep
+  useEffect(() => { const h = setTimeout(() => keepRef.current(), 800); return () => clearTimeout(h) }, [companyId, mode, step, transcript, file, title, summary, points, decisions, rows])
+  useEffect(() => () => keepRef.current(), [])
+  const audioFile = () => {
+    const type = mediaRef.current?.mimeType || 'audio/webm'
+    return new File(chunks.current, type.includes('mp4') ? 'meeting.m4a' : 'meeting.webm', { type })
+  }
+  // while recording, the audio so far is saved every 20 seconds
+  useEffect(() => {
+    if (!recording) return
+    const h = setInterval(() => { if (chunks.current.length) keepRef.current({ file: audioFile(), minutes: Math.max(1, Math.round((Date.now() - t0.current) / 60000)) }) }, 20000)
+    return () => clearInterval(h)
+  }, [recording])
+  const startOver = async () => {
+    if (!(await ask('نمسح اللي اتسجل ونبدأ من الأول؟'))) return
+    await kvDel(DRAFT_KEY)
+    setStep('capture'); setTranscript(''); setFile(null); setTitle(''); setSummary(''); setPoints(''); setDecisions(''); setRows([]); setMinutes(0); setError('')
+  }
+
   const startRec = async () => {
     setError('')
     let stream: MediaStream
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { setError('اسمحي للمايك من إعدادات المتصفح وجربي تاني.'); return }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { setError(g('اسمحي للمايك من إعدادات المتصفح وجربي تاني.')); return }
     chunks.current = []
     try {
       const mr = new MediaRecorder(stream)
@@ -238,7 +285,7 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
           }
           setInterim(live)
         }
-        rec.onerror = (e) => { if (e.error === 'not-allowed') { wantRec.current = false; setError('اسمحي للمايك من إعدادات المتصفح.') } }
+        rec.onerror = (e) => { if (e.error === 'not-allowed') { wantRec.current = false; setError(g('اسمحي للمايك من إعدادات المتصفح.')) } }
         // the browser stops listening after a pause; keep going until the person presses stop
         rec.onend = () => { setInterim(''); if (wantRec.current) { try { run() } catch { /* already running */ } } }
         recRef.current = rec
@@ -254,7 +301,7 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
     if (mr && mr.state !== 'inactive') {
       mr.onstop = () => {
         mr.stream.getTracks().forEach((t) => t.stop())
-        if (chunks.current.length) setFile(new File(chunks.current, 'meeting.webm', { type: mr.mimeType || 'audio/webm' }))
+        if (chunks.current.length) { const f = audioFile(); setFile(f); keepRef.current({ file: f }) }
       }
       mr.stop()
     }
@@ -290,8 +337,8 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
     const text = transcript.trim()
     // live: the browser's text when it has some, else the recorded audio
     const useAudio = mode === 'upload' || (mode === 'live' && text.length < 20 && !!file)
-    if (!useAudio && text.length < 20) { setError(mode === 'live' ? 'لسه مفيش كلام متسجل.' : 'اكتبي أو الصقي كلام الاجتماع الأول.'); return }
-    if (useAudio && !file) { setError('اختاري ملف التسجيل الأول.'); return }
+    if (!useAudio && text.length < 20) { setError(mode === 'live' ? 'لسه مفيش كلام متسجل.' : g('اكتبي أو الصقي كلام الاجتماع الأول.')); return }
+    if (useAudio && !file) { setError(g('اختاري ملف التسجيل الأول.')); return }
     setStep('working')
     try {
       const d = await processMeeting(useAudio ? { audio: file! } : { transcript: text }, context())
@@ -317,26 +364,37 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
         unitId: s.memberships.find((m) => m.userId === r.assigneeId && m.companyId === company)?.unitId }, me),
     )
     s.updateMeeting(mid, { taskIds: ids })
+    finished.current = true
+    kvDel(DRAFT_KEY)
     toast({ title: 'المحضر اتحفظ', body: ids.length ? `${ids.length} مهام اتوزعت على أصحابها` : undefined, tone: 'ok' })
     onSaved(mid)
   }
 
   const patchRow = (key: string, p: Partial<DraftTask>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)))
 
+  const hasWork = !!(transcript.trim() || file || title || rows.length)
+  const close = () => {
+    if (recording) stopRec()
+    if (hasWork || recording) toast({ title: 'الاجتماع محفوظ كمسودة', body: 'هتلاقيه في صفحة الاجتماعات', tone: 'ok' })
+    onClose()
+  }
+  const mustTell = mode !== 'text' && !told
+
   if (!companies.length)
     return (
       <Overlay onClose={onClose} label="اجتماع جديد">
-        <Empty icon="building" title="ضيفي شركة الأول من الهيكل التنظيمي" />
+        <Empty icon="building" title={g('ضيفي شركة الأول من الهيكل التنظيمي')} />
       </Overlay>
     )
 
   return (
-    <Overlay onClose={() => { if (!recording) onClose() }} kind="drawer" label="اجتماع جديد">
+    <Overlay onClose={() => { if (!recording) close() }} kind="drawer" label="اجتماع جديد">
       <div className="stack" style={{ gap: 16 }}>
         <div className="row">
-          <h2 style={{ fontSize: 20 }}>{step === 'review' ? 'راجعي المحضر والمهام' : 'اجتماع جديد'}</h2>
+          <h2 style={{ fontSize: 20 }}>{step === 'review' ? g('راجعي المحضر والمهام') : 'اجتماع جديد'}</h2>
           <span className="spacer" />
-          <button className="btn ghost icon" onClick={() => { if (recording) stopRec(); onClose() }} aria-label="إغلاق"><Icon name="close" /></button>
+          {hasWork && !recording && step !== 'working' && <button className="btn ghost sm" onClick={startOver}>{g('ابدئي من الأول')}</button>}
+          <button className="btn ghost icon" onClick={close} aria-label="إغلاق"><Icon name="close" /></button>
         </div>
 
         {step !== 'review' && (
@@ -349,48 +407,56 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
               </label>
             )}
             <div className="seg" role="group" aria-label="طريقة التسجيل" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
-              {([['live', 'mic', 'سجّلي دلوقتي'], ['upload', 'upload', 'ارفعي تسجيل'], ['text', 'edit', 'الصقي النص']] as const).map(([k, icon, label]) => (
+              {([['live', 'mic', g('سجّلي دلوقتي')], ['upload', 'upload', g('ارفعي تسجيل')], ['text', 'edit', g('الصقي النص')]] as const).map(([k, icon, label]) => (
                 <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} disabled={recording || step === 'working'} onClick={() => { setMode(k); setError('') }}>
                   <Icon name={icon} size={14} /> {label}
                 </button>
               ))}
             </div>
 
+            {mode !== 'text' && (
+              <label className="row" style={{ gap: 10, cursor: 'pointer', alignItems: 'flex-start', fontSize: 14 }}>
+                <input type="checkbox" checked={told || recording} disabled={recording} onChange={(e) => setTold(e.target.checked)} style={{ width: 20, height: 20, marginTop: 2, accentColor: 'var(--cyan-2)' }} />
+                <span>كل اللي في الاجتماع عارفين إنه بيتسجل وموافقين</span>
+              </label>
+            )}
+
             {mode === 'live' && (
               <div className="card rec-card">
-                <button className={`rec-btn ${recording ? 'on' : ''}`} onClick={recording ? stopRec : startRec} disabled={step === 'working'} aria-label={recording ? 'وقّفي التسجيل' : 'ابدئي التسجيل'}>
+                <button className={`rec-btn ${recording ? 'on' : ''}`} onClick={recording ? stopRec : startRec} disabled={step === 'working' || (!recording && mustTell)} aria-label={recording ? g('وقّفي التسجيل') : g('ابدئي التسجيل')}>
                   <Icon name={recording ? 'close' : 'mic'} size={30} />
                 </button>
                 <div className="num" style={{ fontSize: 22, fontWeight: 600 }}>{recording ? `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}` : file || transcript ? 'التسجيل خلص' : 'جاهزة'}</div>
                 <div className="muted" style={{ fontSize: 13, textAlign: 'center' }}>
-                  {recording ? 'بسمع… خلّي الموبايل أو اللابتوب قريب من اللي بيتكلموا.' : 'للمكالمات: افتحي السبيكر وسجّلي من هنا، أو ارفعي تسجيل المكالمة.'}
+                  {recording ? 'بسمع… خلّي الموبايل أو اللابتوب قريب من اللي بيتكلموا.' : g('للمكالمات: افتحي السبيكر وسجّلي من هنا، أو ارفعي تسجيل المكالمة.')}
                 </div>
                 {(transcript || interim) && (
                   <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={recording ? `${transcript} ${interim}`.trim() : transcript} readOnly={recording} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
                 )}
-                {!SpeechRec && <div className="muted" style={{ fontSize: 12 }}>المتصفح ده مش بيكتب الكلام وإنتي بتسجّلي، فالتسجيل هيتبعت للسيرفر يتحول لنص.</div>}
+                {!SpeechRec && <div className="muted" style={{ fontSize: 12 }}>{g('المتصفح ده مش بيكتب الكلام وإنتي بتسجّلي، فالتسجيل هيتبعت للسيرفر يتحول لنص.')}</div>}
               </div>
             )}
 
             {mode === 'upload' && (
               <label className="card upload-box">
                 <Icon name="upload" size={28} />
-                <span>{file ? file.name : 'اختاري تسجيل الاجتماع أو المكالمة'}</span>
+                <span>{file ? file.name : g('اختاري تسجيل الاجتماع أو المكالمة')}</span>
                 <span className="muted" style={{ fontSize: 12 }}>mp3, m4a, wav, ogg, webm · لحد 25 ميجا</span>
                 <input type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.opus,.aac" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               </label>
             )}
 
             {mode === 'text' && (
-              <textarea className="textarea input" style={{ minHeight: 200 }} placeholder="الصقي هنا كلام الاجتماع أو ملاحظاتك عنه…" value={transcript} onChange={(e) => setTranscript(e.target.value)} />
+              <textarea className="textarea input" style={{ minHeight: 200 }} placeholder={g('الصقي هنا كلام الاجتماع أو ملاحظاتك عنه…')} value={transcript} onChange={(e) => setTranscript(e.target.value)} />
             )}
 
-            {error && <div className="card tone-late" style={{ fontSize: 14 }}>{error}</div>}
+            {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
+            <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع بيتبعت لـ Claude (شركة Anthropic)، والتسجيل الصوتي لو اتبعت بيروح لخدمة تحويل الصوت لنص. التسجيل نفسه مش بيتحفظ في مدار بعد ما المحضر يتحفظ.</div>
 
             <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8 }}>
-              {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>كمّلي يدوي</button>}
-              <button className="btn primary" onClick={go} disabled={recording || step === 'working'}>
-                <Icon name="sparkle" size={18} /> {step === 'working' ? 'بكتب المحضر…' : 'طلّعي المحضر والمهام'}
+              {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>{g('كمّلي يدوي')}</button>}
+              <button className="btn primary" onClick={go} disabled={recording || step === 'working' || mustTell}>
+                <Icon name="sparkle" size={18} /> {step === 'working' ? 'بكتب المحضر…' : g('طلّعي المحضر والمهام')}
               </button>
             </div>
           </>
@@ -408,11 +474,11 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
             <div className="row"><h3 className="muted">المهام</h3><span className="spacer" />
               <button className="btn sm ghost" onClick={() => setRows((r) => [...r, { key: uid('dt_'), on: true, title: '', description: '', assigneeId: me, dueAt: '', priority: 'medium' }])}><Icon name="plus" size={16} /> مهمة</button>
             </div>
-            {rows.length === 0 && <div className="muted" style={{ fontSize: 14 }}>مطلعش مهام. تقدري تضيفي بإيدك.</div>}
+            {rows.length === 0 && <div className="muted" style={{ fontSize: 14 }}>{g('مطلعش مهام. تقدري تضيفي بإيدك.')}</div>}
             {rows.map((r) => (
               <div key={r.key} className={`card draft-task ${r.on ? '' : 'off'}`}>
                 <div className="row" style={{ gap: 10 }}>
-                  <input type="checkbox" checked={r.on} onChange={(e) => patchRow(r.key, { on: e.target.checked })} aria-label="ضيفي المهمة دي" />
+                  <input type="checkbox" checked={r.on} onChange={(e) => patchRow(r.key, { on: e.target.checked })} aria-label={g('ضيفي المهمة دي')} />
                   <input className="input" style={{ flex: 1 }} value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} placeholder="المهمة" aria-label="المهمة" />
                 </div>
                 {r.description && <div className="muted" style={{ fontSize: 13, margin: '6px 28px 0 0' }}>{r.description}</div>}
@@ -430,7 +496,7 @@ function NewMeeting({ onClose, onSaved }: { onClose: () => void; onSaved: (id: I
 
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" onClick={() => setStep('capture')}>رجوع</button>
-              <button className="btn primary" onClick={save}><Icon name="check" size={18} /> احفظي ووزّعي المهام</button>
+              <button className="btn primary" onClick={save}><Icon name="check" size={18} />{g(' احفظي ووزّعي المهام')}</button>
             </div>
           </>
         )}

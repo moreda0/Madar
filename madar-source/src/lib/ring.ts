@@ -1,6 +1,7 @@
 // رنة مدار: every kind of notification has its own sound, picked in Settings from Madar's library
 // (public/sounds/lib) or uploaded from the person's own device. Defaults: crystal chime, kalimba, urgent marimba.
 import type { NotificationKind } from './types'
+import { g } from './words'
 
 const KEY = 'madar-ring'
 // v2: the whole ring set changed, so earlier picks start over on the new defaults
@@ -50,10 +51,10 @@ export const hasCustom = (s: PickStyle) => { try { return !!localStorage.getItem
 /** Save an uploaded sound (kept on this device). Rejects files over ~1.5 MB. */
 export async function setCustom(style: PickStyle, file: File): Promise<string | null> {
   if (!file.type.startsWith('audio/') && !/\.(mp3|wav|ogg|m4a|aac)$/i.test(file.name)) return 'ده مش ملف صوت'
-  if (file.size > 1_500_000) return 'الملف كبير، اختاري صوت أقل من 1.5 ميجا (ثواني قليلة)'
+  if (file.size > 1_500_000) return g('الملف كبير، اختاري صوت أقل من 1.5 ميجا (ثواني قليلة)')
   const url = await new Promise<string>((ok, fail) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = fail; r.readAsDataURL(file) })
   const c = audio()
-  if (c) { try { await c.decodeAudioData(await (await fetch(url)).arrayBuffer()) } catch { return 'الصوت ده مش بيشتغل، جربي ملف mp3' } }
+  if (c) { try { await c.decodeAudioData(await (await fetch(url)).arrayBuffer()) } catch { return g('الصوت ده مش بيشتغل، جربي ملف mp3') } }
   try { localStorage.setItem(CUSTOM_KEY(style), url) } catch { return 'مفيش مساحة كفاية على الجهاز للصوت ده' }
   buffers.delete(`custom:${style}`)
   setPick(style, CUSTOM)

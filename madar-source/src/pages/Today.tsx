@@ -1,12 +1,14 @@
 import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
-import { useMe, useMyCompanies, useVisibleTasks } from '../lib/access'
+import { isOpenShift } from '../lib/shift'
+import { teamOf, useMe, useMyCompanies, useVisibleTasks } from '../lib/access'
 import { endOfDay, fmtDay, fmtTime, greeting, hexA, isToday, PRIORITY_WEIGHT, startOfDay } from '../lib/utils'
 import type { Task } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
 import { Empty, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { g } from '../lib/words'
 
 const byUrgency = (a: Task, b: Task) =>
   (a.dueAt ? new Date(a.dueAt).getTime() : Infinity) - (b.dueAt ? new Date(b.dueAt).getTime() : Infinity) ||
@@ -18,6 +20,7 @@ export function Today() {
   const companies = useMyCompanies()
   const attendance = useStore((s) => s.attendance)
   const memberships = useStore((s) => s.memberships)
+  const units = useStore((s) => s.units)
   const filter = useUI((s) => s.companyFilter)
   const openNewTask = useUI((s) => s.openNewTask)
 
@@ -38,7 +41,7 @@ export function Today() {
   }, [mine])
 
   const todayTotal = groups.late.length + groups.today.length + groups.doneToday.length
-  const myOpenShift = attendance.find((a) => a.userId === me.id && !a.checkOutAt && isToday(a.checkInAt))
+  const myOpenShift = attendance.find((a) => a.userId === me.id && isOpenShift(a) && (filter === 'all' || a.companyId === filter))
   const leadCompanies = companies.filter((c) => memberships.some((m) => m.userId === me.id && m.companyId === c.id && m.role !== 'employee'))
   const shownLead = filter === 'all' ? leadCompanies : leadCompanies.filter((c) => c.id === filter)
 
@@ -51,16 +54,16 @@ export function Today() {
 
       <div className="grid grid-3">
         <div className="card glow row span-2" style={{ gap: 16 }}>
-          <Ring value={groups.doneToday.length} total={todayTotal} label={`خلصتي ${groups.doneToday.length} من ${todayTotal}`} />
+          <Ring value={groups.doneToday.length} total={todayTotal} label={g`خلصتي ${groups.doneToday.length} من ${todayTotal}`} />
           <div className="stack" style={{ gap: 6 }}>
             <span style={{ fontFamily: 'var(--display)', fontSize: 18, fontWeight: 600 }}>
               {todayTotal - groups.doneToday.length === 0 ? 'يومك خالص، برافو!' : `فاضلك ${todayTotal - groups.doneToday.length} مهام النهارده`}
             </span>
             <span className="soft" style={{ fontSize: 14 }}>
-              {groups.late.length > 0 ? `${groups.late.length} منهم متأخرين، ابدئي بـ "${groups.late[0].title}"` : groups.today[0] ? `اللي جاي: ${groups.today[0].title}` : 'مفيش حاجة متأخرة'}
+              {groups.late.length > 0 ? g`${groups.late.length} منهم متأخرين، ابدئي بـ "${groups.late[0].title}"` : groups.today[0] ? `اللي جاي: ${groups.today[0].title}` : 'مفيش حاجة متأخرة'}
             </span>
             <span style={{ fontSize: 13, color: myOpenShift ? 'var(--green-2)' : 'var(--muted)' }}>
-              {myOpenShift ? `حاضرة من ${fmtTime(myOpenShift.checkInAt)}` : <Link to="/attendance">لسه ما سجلتيش حضور</Link>}
+              {myOpenShift ? g`حاضرة من ${fmtTime(myOpenShift.checkInAt)}` : <Link to="/attendance">{g('لسه ما سجلتيش حضور')}</Link>}
             </span>
           </div>
         </div>
@@ -80,8 +83,8 @@ export function Today() {
           <Section title="من غير ميعاد" tasks={groups.undated} />
           {mine.length === 0 && (
             <div className="card">
-              <Empty icon="tasks" title="مفيش مهام عليكي لسه">
-                <button className="btn primary" onClick={() => openNewTask()}><Icon name="plus" /> ضيفي أول مهمة</button>
+              <Empty icon="tasks" title={g('مفيش مهام عليكي لسه')}>
+                <button className="btn primary" onClick={() => openNewTask()}><Icon name="plus" />{g(' ضيفي أول مهمة')}</button>
               </Empty>
             </div>
           )}
@@ -94,8 +97,9 @@ export function Today() {
             const open = ct.filter((t) => t.status !== 'done')
             const late = open.filter((t) => t.dueAt && new Date(t.dueAt) < now)
             const review = ct.filter((t) => t.status === 'review')
-            const members = memberships.filter((m) => m.companyId === c.id).length
-            const present = attendance.filter((a) => a.companyId === c.id && isToday(a.checkInAt)).length
+            const team = new Set(teamOf({ units, memberships }, me.id, c.id).map((m) => m.userId))
+            const members = team.size
+            const present = new Set(attendance.filter((a) => a.companyId === c.id && team.has(a.userId) && (isToday(a.checkInAt) || isOpenShift(a))).map((a) => a.userId)).size
             const doneWeek = ct.filter((t) => t.completedAt && Date.now() - new Date(t.completedAt).getTime() < 7 * 864e5).length
             return (
               <div key={c.id} className="card" style={{ borderColor: hexA(c.color, 0.3), background: `linear-gradient(160deg, ${hexA(c.color, 0.1)}, rgba(255,255,255,0.9))` }}>
@@ -103,7 +107,7 @@ export function Today() {
                   <span className="cdot" style={{ background: c.color, boxShadow: `0 0 10px ${c.color}`, width: 10, height: 10 }} />
                   <h3>{c.name}</h3>
                   <span className="spacer" />
-                  <button className="btn ghost sm" onClick={() => useUI.getState().setCompanyFilter(c.id)}>ركزي عليها</button>
+                  <button className="btn ghost sm" onClick={() => useUI.getState().setCompanyFilter(c.id)}>{g('ركزي عليها')}</button>
                 </div>
                 <div className="grid" style={{ gap: 10, gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
                   <Stat v={open.length} l="مفتوحة" />
