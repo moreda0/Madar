@@ -1,26 +1,27 @@
 // رنة مدار: every kind of notification has its own sound, picked in Settings from Madar's library
-// (public/sounds/lib) or uploaded from the person's own device. Defaults: crystal chime, kalimba, urgent marimba.
+// (public/sounds/lib) or uploaded from the person's own device. Defaults are funny and loud: goat, boing, screaming chicken.
 import type { NotificationKind } from './types'
 import { g } from './words'
 
 const KEY = 'madar-ring'
-// v2: the whole ring set changed, so earlier picks start over on the new defaults
-const PICK_KEY = 'madar-ring-pick-v2'
+// v3: the defaults became the funny sounds, so earlier picks start over on them; an uploaded sound stays
+const PICK_KEY = 'madar-ring-pick-v3'
+const OLD_PICK_KEY = 'madar-ring-pick-v2'
 const CUSTOM_KEY = (s: PickStyle) => `madar-ring-custom-${s}`
 export type RingStyle = 'assigned' | 'reminder' | 'overdue' | 'soft'
 export type PickStyle = 'assigned' | 'reminder' | 'overdue'
 
 export const SOUND_GROUPS: { title: string; sounds: { id: string; name: string }[] }[] = [
-  { title: 'شيك', sounds: [
-    { id: 'crystal', name: 'جرس كريستال' }, { id: 'kalimba', name: 'كاليمبا' }, { id: 'urgent', name: 'ماريمبا مستعجلة' },
-    { id: 'piano', name: 'بيانو' }, { id: 'harp', name: 'هارب' }, { id: 'musicbox', name: 'صندوق موسيقى' },
-    { id: 'vibes', name: 'فايبرافون' }, { id: 'glass', name: 'كاس زجاج' }, { id: 'success', name: 'تمام!' }, { id: 'bowl', name: 'جرس تأمل' },
-  ] },
   { title: 'مضحكة', sounds: [
     { id: 'chicken', name: 'فرخة بتصرخ' }, { id: 'duck', name: 'بطة' }, { id: 'trombone', name: 'ترومبون حزين' },
     { id: 'boing', name: 'صفارة وبوينج' }, { id: 'monkey-laugh', name: 'قرد بيضحك' }, { id: 'frogs', name: 'كورال ضفادع' },
     { id: 'tiny-dog', name: 'كلب صغنن' }, { id: 'chipmunk', name: 'قطة سنجاب' }, { id: 'elephant-tune', name: 'فيل بيغني' },
     { id: 'monster-cow', name: 'بقرة وحش' }, { id: 'goat', name: 'معزة' },
+  ] },
+  { title: 'شيك', sounds: [
+    { id: 'crystal', name: 'جرس كريستال' }, { id: 'kalimba', name: 'كاليمبا' }, { id: 'urgent', name: 'ماريمبا مستعجلة' },
+    { id: 'piano', name: 'بيانو' }, { id: 'harp', name: 'هارب' }, { id: 'musicbox', name: 'صندوق موسيقى' },
+    { id: 'vibes', name: 'فايبرافون' }, { id: 'glass', name: 'كاس زجاج' }, { id: 'success', name: 'تمام!' }, { id: 'bowl', name: 'جرس تأمل' },
   ] },
   { title: 'حيوانات', sounds: [
     { id: 'bird', name: 'عصفورة' }, { id: 'cat', name: 'قطة' }, { id: 'dog', name: 'كلب' }, { id: 'lion', name: 'أسد' },
@@ -33,7 +34,7 @@ export const SOUND_GROUPS: { title: string; sounds: { id: string; name: string }
   ] },
 ]
 export const CUSTOM = 'custom'
-export const DEFAULT_PICK: Record<PickStyle, string> = { assigned: 'crystal', reminder: 'kalimba', overdue: 'urgent' }
+export const DEFAULT_PICK: Record<PickStyle, string> = { assigned: 'goat', reminder: 'boing', overdue: 'chicken' }
 export const soundName = (id: string) =>
   id === CUSTOM ? 'صوت من عندك' : SOUND_GROUPS.flatMap((g) => g.sounds).find((s) => s.id === id)?.name ?? id
 
@@ -41,7 +42,12 @@ export const ringOn = () => { try { return localStorage.getItem(KEY) !== 'off' }
 export const setRingOn = (on: boolean) => { try { localStorage.setItem(KEY, on ? 'on' : 'off') } catch { /* private mode */ } }
 
 export function getPicks(): Record<PickStyle, string> {
-  try { return { ...DEFAULT_PICK, ...JSON.parse(localStorage.getItem(PICK_KEY) || '{}') } } catch { return { ...DEFAULT_PICK } }
+  try {
+    const saved = localStorage.getItem(PICK_KEY)
+    if (saved) return { ...DEFAULT_PICK, ...JSON.parse(saved) }
+    const old = Object.entries(JSON.parse(localStorage.getItem(OLD_PICK_KEY) || '{}')).filter(([, id]) => id === CUSTOM)
+    return { ...DEFAULT_PICK, ...Object.fromEntries(old) }
+  } catch { return { ...DEFAULT_PICK } }
 }
 export function setPick(style: PickStyle, id: string) {
   try { localStorage.setItem(PICK_KEY, JSON.stringify({ ...getPicks(), [style]: id })) } catch { /* private mode */ }

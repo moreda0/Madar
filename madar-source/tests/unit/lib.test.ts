@@ -1,5 +1,6 @@
+import { existsSync } from 'node:fs'
 import { cuts, wav } from '../../src/lib/audio'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import cases from '../merge-cases.json'
 import { merge3, same } from '../../src/lib/merge'
 import { isEarlyLeave, isForgotten, isLate, isOpenShift, shiftOf } from '../../src/lib/shift'
@@ -8,6 +9,7 @@ import { isComplex, localAssistant, type AssistantData } from '../../src/lib/ass
 import { g, setReader, toMasculine } from '../../src/lib/words'
 import { leadsOf, teamOf } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
+import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { emptyData, useStore } from '../../src/lib/store'
 import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task } from '../../src/lib/types'
 
@@ -158,5 +160,25 @@ describe('recordings', () => {
     for (let i = 1; i < at.length; i++) { expect(at[i]).toBeGreaterThan(at[i - 1]); expect(at[i] - at[i - 1]).toBeLessThanOrEqual(rate * 20) }
     expect(cuts(new Float32Array(10), rate, 20)).toEqual([0, 10])
     expect(wav(x).size).toBe(44 + x.length * 2)
+  })
+})
+
+describe('ring picks', () => {
+  beforeEach(() => {
+    const kept = new Map<string, string>()
+    vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v) } })
+  })
+  afterEach(() => { vi.unstubAllGlobals() })
+  it('starts on the funny sounds, and every pick has a file', () => {
+    expect(getPicks()).toEqual({ assigned: 'goat', reminder: 'boing', overdue: 'chicken' })
+    for (const s of SOUND_GROUPS.flatMap((x) => x.sounds)) expect(existsSync(`public/sounds/lib/${s.id}.mp3`), s.id).toBe(true)
+  })
+  it('moves old picks to the funny ones but keeps an uploaded sound', () => {
+    localStorage.setItem('madar-ring-pick-v2', JSON.stringify({ assigned: 'crystal', overdue: 'custom' }))
+    expect(getPicks()).toEqual({ assigned: 'goat', reminder: 'boing', overdue: 'custom' })
+  })
+  it('remembers a new pick', () => {
+    setPick('assigned', 'duck')
+    expect(getPicks().assigned).toBe('duck')
   })
 })
