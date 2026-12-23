@@ -1,3 +1,4 @@
+import { cuts, wav } from '../../src/lib/audio'
 import { beforeEach, describe, expect, it } from 'vitest'
 import cases from '../merge-cases.json'
 import { merge3, same } from '../../src/lib/merge'
@@ -141,5 +142,21 @@ describe('store', () => {
     expect(parseBackup(JSON.stringify({ app: 'madar', version: 2, data: { users: [{ id: 'a' }], companies: [], kpis: [{ id: 'k' }] } }))!.count).toBe(2)
     expect(parseBackup(JSON.stringify({ users: [{ id: 'a' }], companies: [], exportedAt: 'x' }))!.count).toBe(1)
     expect(parseBackup('{"a":1}')).toBeNull(); expect(parseBackup('hello')).toBeNull()
+  })
+})
+
+describe('recordings', () => {
+  it('cuts at the quiet moment, loses nothing, and writes a readable wav', () => {
+    const rate = 100
+    const x = new Float32Array(rate * 50).fill(0.5)
+    x.fill(0, rate * 17, rate * 18)
+    const at = cuts(x, rate, 20)
+    expect(at[0]).toBe(0)
+    expect(at[at.length - 1]).toBe(x.length)
+    expect(at[1]).toBeGreaterThanOrEqual(rate * 17)
+    expect(at[1]).toBeLessThanOrEqual(rate * 18)
+    for (let i = 1; i < at.length; i++) { expect(at[i]).toBeGreaterThan(at[i - 1]); expect(at[i] - at[i - 1]).toBeLessThanOrEqual(rate * 20) }
+    expect(cuts(new Float32Array(10), rate, 20)).toEqual([0, 10])
+    expect(wav(x).size).toBe(44 + x.length * 2)
   })
 })

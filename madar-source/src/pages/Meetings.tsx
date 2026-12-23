@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { assignableUsers, roleIn, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
-import { DRAFT_KEY, processMeeting, type MeetingDraft } from '../lib/sync'
+import { DRAFT_KEY, processMeeting, transcribeMeeting, type MeetingDraft } from '../lib/sync'
+import { MeetingRecorder } from '../lib/audio'
 import { kvDel, kvGet, kvSet } from '../lib/storage'
 import type { ID, Meeting, MeetingSource, Priority } from '../lib/types'
 import { fmtDay, fmtDuration, fmtTime, fromLocalInput, PRIORITY_LABEL, toLocalInput, uid } from '../lib/utils'
@@ -10,10 +11,6 @@ import { CompanyTag, Empty, Overlay } from '../components/ui'
 import { TaskRow } from '../components/TaskRow'
 import { Icon } from '../components/Icon'
 import { g } from '../lib/words'
-
-type SR = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null; onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null }
-const SpeechRec: (new () => SR) | undefined = (window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR }).SpeechRecognition
-  ?? (window as unknown as { webkitSpeechRecognition?: new () => SR }).webkitSpeechRecognition
 
 const SOURCE_LABEL: Record<MeetingSource, string> = { live: 'متسجل في مدار', upload: 'تسجيل مرفوع', text: 'نص', whatsapp: 'من الواتساب' }
 
@@ -186,7 +183,7 @@ interface DraftTask { key: string; on: boolean; title: string; description: stri
 
 /** Kept on the device while working, so a closed page or a dead battery doesn't lose an hour of talk */
 interface SavedDraft {
-  companyId: ID; mode: 'live' | 'upload' | 'text'; step: 'capture' | 'review'; transcript: string; file: File | null; startedAt: string; minutes: number
+  companyId: ID; mode: 'live' | 'upload' | 'text'; step: 'capture' | 'review'; transcript: string; file: File | null; parts?: File[]; startedAt: string; minutes: number
   title: string; summary: string; points: string; decisions: string; rows: DraftTask[]
 }
 
@@ -201,6 +198,8 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const [step, setStep] = useState<'capture' | 'working' | 'review'>(draft?.step ?? 'capture')
   const [transcript, setTranscript] = useState(draft?.transcript ?? '')
   const [file, setFile] = useState<File | null>(draft?.file ?? null)
+  // a live recording, as five-minute files (older drafts kept it as one)
+  const [parts, setParts] = useState<File[]>(draft?.parts ?? (draft?.mode === 'live' && draft.file ? [draft.file] : []))
   const [told, setTold] = useState(false)
   const [error, setError] = useState('')
   const [startedAt, setStartedAt] = useState<string>(draft?.startedAt ?? new Date().toISOString())
@@ -211,100 +210,58 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const [points, setPoints] = useState(draft?.points ?? '')
   const [decisions, setDecisions] = useState(draft?.decisions ?? '')
   const [rows, setRows] = useState<DraftTask[]>(draft?.rows ?? [])
+  const [keepText, setKeepText] = useState(false)
   const people = assignableUsers(s, me, companyId)
   const members = s.users.filter((u) => s.memberships.some((m) => m.userId === u.id && m.companyId === companyId))
 
-  // live recording: browser speech-to-text, plus the raw audio in case the browser can't transcribe
+  // live recording. The browser's own speech-to-text is not used: it sends the talk to the browser's maker
   const [recording, setRecording] = useState(false)
-  const [interim, setInterim] = useState('')
-  const recRef = useRef<SR | null>(null)
-  const mediaRef = useRef<MediaRecorder | null>(null)
-  const chunks = useRef<Blob[]>([])
-  const wantRec = useRef(false)
+  const [progress, setProgress] = useState(0)
+  const recorder = useRef<MeetingRecorder | null>(null)
   const t0 = useRef(0)
   const [elapsed, setElapsed] = useState(0)
   useEffect(() => { if (!recording) return; const i = setInterval(() => setElapsed(Math.floor((Date.now() - t0.current) / 1000)), 1000); return () => clearInterval(i) }, [recording])
-  useEffect(() => () => { wantRec.current = false; recRef.current?.stop(); mediaRef.current?.stream.getTracks().forEach((t) => t.stop()) }, [])
+  useEffect(() => () => { recorder.current?.stop() }, [])
 
   const finished = useRef(false)
   const latest = useRef<() => SavedDraft>(null!)
-  latest.current = () => ({ companyId, mode, step: step === 'review' ? 'review' : 'capture', transcript, file, startedAt, minutes, title, summary, points, decisions, rows })
+  latest.current = () => ({ companyId, mode, step: step === 'review' ? 'review' : 'capture', transcript, file, parts, startedAt, minutes, title, summary, points, decisions, rows })
   const keep = (extra: Partial<SavedDraft> = {}) => {
     if (finished.current) return
     const d = { ...latest.current(), ...extra }
-    if (d.transcript.trim() || d.file || d.title || d.summary || d.rows.length) kvSet(DRAFT_KEY, d)
+    if (d.transcript.trim() || d.file || d.parts?.length || d.title || d.summary || d.rows.length) kvSet(DRAFT_KEY, d)
   }
   const keepRef = useRef(keep)
   keepRef.current = keep
-  useEffect(() => { const h = setTimeout(() => keepRef.current(), 800); return () => clearTimeout(h) }, [companyId, mode, step, transcript, file, title, summary, points, decisions, rows])
+  useEffect(() => { const h = setTimeout(() => keepRef.current(), 800); return () => clearTimeout(h) }, [companyId, mode, step, transcript, file, parts, title, summary, points, decisions, rows])
   useEffect(() => () => keepRef.current(), [])
-  const audioFile = () => {
-    const type = mediaRef.current?.mimeType || 'audio/webm'
-    return new File(chunks.current, type.includes('mp4') ? 'meeting.m4a' : 'meeting.webm', { type })
-  }
   // while recording, the audio so far is saved every 20 seconds
   useEffect(() => {
     if (!recording) return
-    const h = setInterval(() => { if (chunks.current.length) keepRef.current({ file: audioFile(), minutes: Math.max(1, Math.round((Date.now() - t0.current) / 60000)) }) }, 20000)
+    const h = setInterval(() => { const sofar = recorder.current?.files() ?? []; if (sofar.length) keepRef.current({ parts: sofar, minutes: Math.max(1, Math.round((Date.now() - t0.current) / 60000)) }) }, 20000)
     return () => clearInterval(h)
   }, [recording])
   const startOver = async () => {
     if (!(await ask('نمسح اللي اتسجل ونبدأ من الأول؟'))) return
     await kvDel(DRAFT_KEY)
-    setStep('capture'); setTranscript(''); setFile(null); setTitle(''); setSummary(''); setPoints(''); setDecisions(''); setRows([]); setMinutes(0); setError('')
+    setStep('capture'); setTranscript(''); setFile(null); setParts([]); setTitle(''); setSummary(''); setPoints(''); setDecisions(''); setRows([]); setMinutes(0); setError('')
   }
 
   const startRec = async () => {
     setError('')
     let stream: MediaStream
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { setError(g('اسمحي للمايك من إعدادات المتصفح وجربي تاني.')); return }
-    chunks.current = []
-    try {
-      const mr = new MediaRecorder(stream)
-      mr.ondataavailable = (e) => e.data.size && chunks.current.push(e.data)
-      mr.start(1000)
-      mediaRef.current = mr
-    } catch { stream.getTracks().forEach((t) => t.stop()) }
-    wantRec.current = true
+    try { recorder.current = new MeetingRecorder(stream) } catch { stream.getTracks().forEach((t) => t.stop()); setError('المتصفح ده مش بيسجّل صوت.'); return }
+    setTranscript('')
+    setParts([])
     t0.current = Date.now()
     setElapsed(0)
     setStartedAt(new Date().toISOString())
     setRecording(true)
-    if (SpeechRec) {
-      const run = () => {
-        const rec = new SpeechRec()
-        rec.lang = 'ar-EG'
-        rec.interimResults = true
-        rec.continuous = true
-        rec.onresult = (e) => {
-          let live = ''
-          for (let i = e.resultIndex; i < e.results.length; i++) {
-            const r = e.results[i]
-            if (r.isFinal) setTranscript((x) => (x ? x + ' ' : '') + r[0].transcript.trim())
-            else live += r[0].transcript
-          }
-          setInterim(live)
-        }
-        rec.onerror = (e) => { if (e.error === 'not-allowed') { wantRec.current = false; setError(g('اسمحي للمايك من إعدادات المتصفح.')) } }
-        // the browser stops listening after a pause; keep going until the person presses stop
-        rec.onend = () => { setInterim(''); if (wantRec.current) { try { run() } catch { /* already running */ } } }
-        recRef.current = rec
-        rec.start()
-      }
-      run()
-    }
   }
   const stopRec = () => {
-    wantRec.current = false
-    recRef.current?.stop()
-    const mr = mediaRef.current
-    if (mr && mr.state !== 'inactive') {
-      mr.onstop = () => {
-        mr.stream.getTracks().forEach((t) => t.stop())
-        if (chunks.current.length) { const f = audioFile(); setFile(f); keepRef.current({ file: f }) }
-      }
-      mr.stop()
-    }
+    recorder.current?.stop().then((files) => { setParts(files); keepRef.current({ parts: files }) })
+    recorder.current = null
     setMinutes(Math.max(1, Math.round((Date.now() - t0.current) / 60000)))
     setRecording(false)
   }
@@ -335,14 +292,18 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const go = async () => {
     setError('')
     const text = transcript.trim()
-    // live: the browser's text when it has some, else the recorded audio
-    const useAudio = mode === 'upload' || (mode === 'live' && text.length < 20 && !!file)
-    if (!useAudio && text.length < 20) { setError(mode === 'live' ? 'لسه مفيش كلام متسجل.' : g('اكتبي أو الصقي كلام الاجتماع الأول.')); return }
-    if (useAudio && !file) { setError(g('اختاري ملف التسجيل الأول.')); return }
+    // a recording already written down (or an older draft that has its text) isn't sent again
+    const audio = mode === 'upload' ? (file ? [file] : []) : mode === 'live' && text.length < 20 ? parts : []
+    if (mode === 'upload' && !file) { setError(g('اختاري ملف التسجيل الأول.')); return }
+    if (file && mode === 'upload' && file.size > 100 * 1024 * 1024) { setError(g('الملف كبير أوي (أقصى حاجة 100 ميجا). قسميه أو صغّري جودته.')); return }
+    if (!audio.length && text.length < 20) { setError(mode === 'live' ? 'لسه مفيش كلام متسجل.' : g('اكتبي أو الصقي كلام الاجتماع الأول.')); return }
+    setProgress(0)
     setStep('working')
     try {
-      const d = await processMeeting(useAudio ? { audio: file! } : { transcript: text }, context())
-      setTranscript(d.transcript)
+      const said = audio.length ? await transcribeMeeting(audio, context(), (done, of) => setProgress(Math.max(1, Math.round((done / of) * 100)))) : text
+      if (audio.length) setTranscript(said)
+      setProgress(0)
+      const d = await processMeeting(said, context())
       fill(d)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -356,7 +317,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     const chosen = rows.filter((r) => r.on && r.title.trim())
     const mid = s.addMeeting({
       companyId: company, title: title.trim() || 'اجتماع', at: startedAt, durationMin: mode === 'live' ? minutes || undefined : undefined,
-      source: mode, attendeeIds: [...new Set([me, ...chosen.map((r) => r.assigneeId)])], transcript: transcript.trim(),
+      source: mode, attendeeIds: [...new Set([me, ...chosen.map((r) => r.assigneeId)])], transcript: keepText ? transcript.trim() : '',
       summary: summary.trim(), decisions: lines(decisions), points: lines(points), taskIds: [], createdBy: me,
     })
     const ids = chosen.map((r) =>
@@ -372,7 +333,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
 
   const patchRow = (key: string, p: Partial<DraftTask>) => setRows((rs) => rs.map((r) => (r.key === key ? { ...r, ...p } : r)))
 
-  const hasWork = !!(transcript.trim() || file || title || rows.length)
+  const hasWork = !!(transcript.trim() || file || parts.length || title || rows.length)
   const close = () => {
     if (recording) stopRec()
     if (hasWork || recording) toast({ title: 'الاجتماع محفوظ كمسودة', body: 'هتلاقيه في صفحة الاجتماعات', tone: 'ok' })
@@ -426,14 +387,13 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
                 <button className={`rec-btn ${recording ? 'on' : ''}`} onClick={recording ? stopRec : startRec} disabled={step === 'working' || (!recording && mustTell)} aria-label={recording ? g('وقّفي التسجيل') : g('ابدئي التسجيل')}>
                   <Icon name={recording ? 'close' : 'mic'} size={30} />
                 </button>
-                <div className="num" style={{ fontSize: 22, fontWeight: 600 }}>{recording ? `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}` : file || transcript ? 'التسجيل خلص' : 'جاهزة'}</div>
+                <div className="num" style={{ fontSize: 22, fontWeight: 600 }}>{recording ? `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}` : parts.length || transcript ? 'التسجيل خلص' : 'جاهزة'}</div>
                 <div className="muted" style={{ fontSize: 13, textAlign: 'center' }}>
                   {recording ? 'بسمع… خلّي الموبايل أو اللابتوب قريب من اللي بيتكلموا.' : g('للمكالمات: افتحي السبيكر وسجّلي من هنا، أو ارفعي تسجيل المكالمة.')}
                 </div>
-                {(transcript || interim) && (
-                  <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={recording ? `${transcript} ${interim}`.trim() : transcript} readOnly={recording} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
+                {transcript && !recording && (
+                  <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={transcript} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
                 )}
-                {!SpeechRec && <div className="muted" style={{ fontSize: 12 }}>{g('المتصفح ده مش بيكتب الكلام وإنتي بتسجّلي، فالتسجيل نفسه هو اللي هيتبعت.')}</div>}
               </div>
             )}
 
@@ -441,7 +401,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
               <label className="card upload-box">
                 <Icon name="upload" size={28} />
                 <span>{file ? file.name : g('اختاري تسجيل الاجتماع أو المكالمة')}</span>
-                <span className="muted" style={{ fontSize: 12 }}>mp3, m4a, wav, ogg, webm · لحد 25 ميجا</span>
+                <span className="muted" style={{ fontSize: 12 }}>mp3, m4a, wav, ogg, webm · لحد 100 ميجا</span>
                 <input type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.opus,.aac" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               </label>
             )}
@@ -451,12 +411,12 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             )}
 
             {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
-            <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت لـ Gemini (شركة جوجل) بالخطة المجانية. جوجل ممكن تستخدمه في تحسين خدماتها، وممكن ناس عندها يراجعوه، فبلاش كلام سري أو بيانات حساسة. التسجيل نفسه مش بيتحفظ في مدار بعد ما المحضر يتحفظ.</div>
+            <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت مشفّر لخدمة Cloudflare. سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. التسجيل مش بيتحفظ في مدار بعد حفظ المحضر.</div>
 
             <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8 }}>
               {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>{g('كمّلي يدوي')}</button>}
               <button className="btn primary" onClick={go} disabled={recording || step === 'working' || mustTell}>
-                <Icon name="sparkle" size={18} /> {step === 'working' ? 'بكتب المحضر…' : g('طلّعي المحضر والمهام')}
+                <Icon name="sparkle" size={18} /> {step === 'working' ? (progress ? `بحوّل الكلام لنص… ${progress}%` : 'بكتب المحضر…') : g('طلّعي المحضر والمهام')}
               </button>
             </div>
           </>
@@ -493,6 +453,13 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
                 </div>
               </div>
             ))}
+
+            {transcript.trim() && (
+              <label className="row" style={{ gap: 10, cursor: 'pointer', alignItems: 'flex-start', fontSize: 14 }}>
+                <input type="checkbox" checked={keepText} onChange={(e) => setKeepText(e.target.checked)} style={{ width: 20, height: 20, marginTop: 2, accentColor: 'var(--cyan-2)' }} />
+                <span>{g('احفظي كلام الاجتماع كله مع المحضر')}<span className="muted" style={{ display: 'block', fontSize: 12 }}>المحضر، والكلام لو اتحفظ، بيشوفهم صاحب الحساب ومديرين الشركة واللي كتب الاجتماع وكل واحد خد منه مهمة.</span></span>
+              </label>
+            )}
 
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" onClick={() => setStep('capture')}>رجوع</button>

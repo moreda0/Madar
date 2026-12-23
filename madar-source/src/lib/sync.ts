@@ -1,3 +1,4 @@
+import { toPieces } from './audio'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import { create } from 'zustand'
 import { useChat } from './chat'
@@ -807,35 +808,73 @@ export interface MeetingDraft {
   tasks: { title: string; description: string; assigneeId: string | null; dueAt: string | null; priority: string }[]
 }
 
-/** Recording or text -> minutes + proposed tasks. Throws an Arabic message the page can show. */
-export async function processMeeting(input: { transcript?: string; audio?: File }, context: unknown): Promise<MeetingDraft> {
+class MeetingError extends Error {
+  code: string
+  constructor(code: string, message: string) { super(message); this.code = code }
+}
+
+async function callMeetings(body: FormData | object) {
   const c = getClient()
   const st = useSync.getState()
   if (!c || !st.email || isBlocked(st.role)) throw new Error(g('لازم المزامنة أونلاين تكون شغالة ومتسجلة دخول (من الإعدادات).'))
   if (!navigator.onLine) throw new Error(g('مفيش نت دلوقتي. الاجتماع متسجل عندك، جربي تاني لما النت يرجع.'))
-  let body: FormData | object
-  if (input.audio) {
-    const f = new FormData()
-    f.append('audio', input.audio, input.audio.name || 'meeting.webm')
-    f.append('context', JSON.stringify(context))
-    body = f
-  } else body = { transcript: input.transcript, context }
   const { data, error } = await c.functions.invoke('madar-meetings', { body })
   if (error) {
     const res = (error as { context?: Response }).context
-    const code = res ? ((await res.json().catch(() => ({}))) as { error?: string }).error : undefined
-    throw new Error((MEETING_ERRORS[code ?? ''] && g(MEETING_ERRORS[code ?? ''])) ?? (res?.status === 404 ? MEETING_ERRORS.missing : g('حصلت مشكلة، جربي تاني كمان شوية.')))
+    const code = (res && typeof res.json === 'function' ? ((await res.json().catch(() => ({}))) as { error?: string }).error : undefined) ?? (res?.status === 404 ? 'missing' : '')
+    throw new MeetingError(code, g(MEETING_ERRORS[code] ?? 'حصلت مشكلة، جربي تاني كمان شوية.'))
   }
-  return data as MeetingDraft
+  return data
 }
+
+/** A small recording goes as it is; a bigger one, or one the service can't read, is cut into plain pieces here first */
+const SEND_AS_IS = 2.5 * 1024 * 1024
+// pieces already written down, so trying again after a dropped connection doesn't start over
+const heard = new WeakMap<Blob, Map<string, string>>()
+
+/** Recording -> text, piece by piece */
+export async function transcribeMeeting(parts: File[], context: unknown, onStep?: (done: number, of: number) => void): Promise<string> {
+  const hear = async (from: File, key: string, piece: () => Blob) => {
+    const known = heard.get(from) ?? new Map<string, string>()
+    heard.set(from, known)
+    if (!known.has(key)) {
+      const blob = piece()
+      const f = new FormData()
+      f.append('only', 'transcript')
+      f.append('context', JSON.stringify(context))
+      f.append('audio', blob, blob instanceof File ? blob.name : 'piece.wav')
+      known.set(key, String((await callMeetings(f))?.transcript ?? ''))
+    }
+    return known.get(key)!
+  }
+  const out: string[] = []
+  for (const [n, part] of parts.entries()) {
+    onStep?.(n, parts.length)
+    if (part.size <= SEND_AS_IS) {
+      try { out.push(await hear(part, 'all', () => part)); continue } catch (e) { if (!(e instanceof MeetingError && e.code === 'bad-audio')) throw e }
+    }
+    let pieces: (() => Blob)[]
+    try { pieces = await toPieces(part) } catch { throw new Error(g(MEETING_ERRORS['bad-audio'])) }
+    for (const [i, piece] of pieces.entries()) {
+      onStep?.(n + i / pieces.length, parts.length)
+      out.push(await hear(part, String(i), piece))
+    }
+  }
+  const text = out.map((x) => x.trim()).filter(Boolean).join('\n')
+  if (!text) throw new Error(g(MEETING_ERRORS['empty-audio']))
+  return text
+}
+
+/** Text -> minutes + proposed tasks. Throws an Arabic message the page can show. */
+export const processMeeting = async (transcript: string, context: unknown): Promise<MeetingDraft> => await callMeetings({ transcript, context }) as MeetingDraft
 
 const MEETING_ERRORS: Record<string, string> = {
   missing: 'خدمة الاجتماعات لسه مش متركبة على السيرفر.',
-  'api-key': 'تلخيص الاجتماعات محتاج مفتاح Gemini المجاني (GEMINI_API_KEY) على السيرفر.',
-  'bad-api-key': 'المفتاح اللي على السيرفر مش شغال. راجعي GEMINI_API_KEY في Supabase.',
-  quota: 'الحد المجاني خلص دلوقتي. جربي بعد دقيقة، ولو فضل كده جربي بكرة. الاجتماع محفوظ عندك.',
-  'no-transcriber': 'رفع التسجيلات محتاج مفتاح خدمة تحويل الصوت لنص (TRANSCRIBE_API_KEY). لحد ما يتحط، سجّلي من جوه مدار أو الصقي النص.',
-  'too-big': 'الملف كبير أوي (أقصى حاجة 25 ميجا). قسميه أو صغّري جودته.',
+  'api-key': 'تلخيص الاجتماعات محتاج مفتاح Cloudflare المجاني على السيرفر.',
+  'bad-api-key': 'مفتاح Cloudflare اللي على السيرفر مش شغال. راجعي CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN في Supabase.',
+  quota: 'الحد المجاني بتاع النهارده خلص، وبيرجع بعد نص الليل بساعتين أو تلاتة. الاجتماع محفوظ عندك كمسودة، كمّلي عليه بكرة.',
+  'too-big': 'الملف كبير أوي (أقصى حاجة 100 ميجا). قسميه أو صغّري جودته.',
+  'bad-audio': 'مقدرتش أقرا ملف التسجيل ده. جربي تحوليه لـ mp3 أو m4a.',
   'empty-audio': 'مش لاقية كلام واضح في التسجيل.',
   'too-short': 'الكلام قليل أوي عشان يطلع منه محضر.',
   'not-member': 'الإيميل ده مش متضاف في مدار.',
