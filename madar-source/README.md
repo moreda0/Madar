@@ -44,7 +44,7 @@ Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`. 
 - `madar-whatsapp` needs its own cron job (every 2 minutes, body `{"tick": true}`), made from Supabase → Integrations → Cron.
 
 ## Meetings → minutes + tasks
-`src/pages/Meetings.tsx` records a meeting in the browser (live speech-to-text in Chrome, raw audio as backup), takes an uploaded recording, or pasted text, and sends it to `supabase/functions/madar-meetings` (JWT verification off). Claude writes the minutes and proposes tasks; the person reviews them and they're saved with `meetingId`.
+`src/pages/Meetings.tsx` records a meeting in the browser (live speech-to-text in Chrome, raw audio as backup), takes an uploaded recording, or pasted text, and sends it to `supabase/functions/madar-meetings` (JWT verification off). Gemini (Google's free plan; it listens to recordings itself) writes the minutes and proposes tasks; the person reviews them and they're saved with `meetingId`.
 
 The same function has an inbox for outside senders such as a WhatsApp assistant (Instinct):
 ```
@@ -53,4 +53,4 @@ x-madar-key: <MEETINGS_INBOX_KEY>
 {"audio_url": "...", "from_phone": "2010...", "title": "optional", "company": "optional name"}   // or "transcript": "..."
 ```
 It saves the meeting and tasks straight into Madar and answers `{ok, meetingId, minutes, tasks, link}` (minutes are ready to send back on WhatsApp).
-Secrets: `ANTHROPIC_API_KEY`, `MEETINGS_INBOX_KEY`, and for audio `TRANSCRIBE_API_KEY` (OpenAI-compatible speech-to-text, Groq `whisper-large-v3` by default; override with `TRANSCRIBE_URL` / `TRANSCRIBE_MODEL`).
+Secrets: `GEMINI_API_KEY` (free, from Google AI Studio; `GEMINI_MODELS` overrides the models, tried in order) and `MEETINGS_INBOX_KEY`. On the free plan Google may use the content to improve its products. Without a Gemini key: `ANTHROPIC_API_KEY`, and for audio `TRANSCRIBE_API_KEY` (OpenAI-compatible speech-to-text, Groq `whisper-large-v3` by default; override with `TRANSCRIBE_URL` / `TRANSCRIBE_MODEL`).

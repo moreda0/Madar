@@ -831,7 +831,9 @@ export async function processMeeting(input: { transcript?: string; audio?: File 
 
 const MEETING_ERRORS: Record<string, string> = {
   missing: 'خدمة الاجتماعات لسه مش متركبة على السيرفر.',
-  'api-key': 'المساعد الذكي محتاج مفتاح Claude (ANTHROPIC_API_KEY) على السيرفر.',
+  'api-key': 'تلخيص الاجتماعات محتاج مفتاح Gemini المجاني (GEMINI_API_KEY) على السيرفر.',
+  'bad-api-key': 'المفتاح اللي على السيرفر مش شغال. راجعي GEMINI_API_KEY في Supabase.',
+  quota: 'الحد المجاني خلص دلوقتي. جربي بعد دقيقة، ولو فضل كده جربي بكرة. الاجتماع محفوظ عندك.',
   'no-transcriber': 'رفع التسجيلات محتاج مفتاح خدمة تحويل الصوت لنص (TRANSCRIBE_API_KEY). لحد ما يتحط، سجّلي من جوه مدار أو الصقي النص.',
   'too-big': 'الملف كبير أوي (أقصى حاجة 25 ميجا). قسميه أو صغّري جودته.',
   'empty-audio': 'مش لاقية كلام واضح في التسجيل.',

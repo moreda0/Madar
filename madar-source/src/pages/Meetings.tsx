@@ -433,7 +433,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
                 {(transcript || interim) && (
                   <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={recording ? `${transcript} ${interim}`.trim() : transcript} readOnly={recording} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
                 )}
-                {!SpeechRec && <div className="muted" style={{ fontSize: 12 }}>{g('المتصفح ده مش بيكتب الكلام وإنتي بتسجّلي، فالتسجيل هيتبعت للسيرفر يتحول لنص.')}</div>}
+                {!SpeechRec && <div className="muted" style={{ fontSize: 12 }}>{g('المتصفح ده مش بيكتب الكلام وإنتي بتسجّلي، فالتسجيل نفسه هو اللي هيتبعت.')}</div>}
               </div>
             )}
 
@@ -451,7 +451,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             )}
 
             {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
-            <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع بيتبعت لـ Claude (شركة Anthropic)، والتسجيل الصوتي لو اتبعت بيروح لخدمة تحويل الصوت لنص. التسجيل نفسه مش بيتحفظ في مدار بعد ما المحضر يتحفظ.</div>
+            <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت لـ Gemini (شركة جوجل) بالخطة المجانية. جوجل ممكن تستخدمه في تحسين خدماتها، وممكن ناس عندها يراجعوه، فبلاش كلام سري أو بيانات حساسة. التسجيل نفسه مش بيتحفظ في مدار بعد ما المحضر يتحفظ.</div>
 
             <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8 }}>
               {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>{g('كمّلي يدوي')}</button>}
