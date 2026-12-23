@@ -6,7 +6,7 @@ self.addEventListener('install', (e) => {
     const c = await caches.open(CACHE)
     // every page's code, so screens never opened before work offline too (written by the build)
     const built = await fetch('./assets.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => [])
-    const files = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', ...['goat', 'boing', 'chicken'].map((n) => `./sounds/lib/${n}.mp3`), ...built]
+    const files = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', ...['zaghrouta', 'wedding', 'chicken'].map((n) => `./sounds/lib/${n}.mp3`), ...built]
     // one missing file must not stop the app from installing (and notifications with it)
     await Promise.allSettled(files.map((f) => c.add(f)))
     await self.skipWaiting()

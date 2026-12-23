@@ -1,5 +1,5 @@
 // رنة مدار: every kind of notification has its own sound, picked in Settings from Madar's library
-// (public/sounds/lib) or uploaded from the person's own device. Defaults are funny and loud: goat, boing, screaming chicken.
+// (public/sounds/lib) or uploaded from the person's own device. Defaults are funny and loud: zaghrouta, wedding car horns, screaming chicken.
 import type { NotificationKind } from './types'
 import { g } from './words'
 
@@ -13,6 +13,9 @@ export type PickStyle = 'assigned' | 'reminder' | 'overdue'
 
 export const SOUND_GROUPS: { title: string; sounds: { id: string; name: string }[] }[] = [
   { title: 'مضحكة', sounds: [
+    { id: 'zaghrouta', name: 'زغروطة' }, { id: 'wedding', name: 'كلاكس الفرح' }, { id: 'cucaracha', name: 'كلاكس لا كوكاراتشا' },
+    { id: 'donkey', name: 'حمار' }, { id: 'clown', name: 'زمارة مهرج' }, { id: 'giggle', name: 'ضحكة هيهيهي' },
+    { id: 'vuvuzela', name: 'فوفوزيلا' }, { id: 'kazoo', name: 'زمارة كازو' }, { id: 'squeaky', name: 'لعبة بتزيّق' }, { id: 'baby', name: 'عيّل بيعيّط' },
     { id: 'chicken', name: 'فرخة بتصرخ' }, { id: 'duck', name: 'بطة' }, { id: 'trombone', name: 'ترومبون حزين' },
     { id: 'boing', name: 'صفارة وبوينج' }, { id: 'monkey-laugh', name: 'قرد بيضحك' }, { id: 'frogs', name: 'كورال ضفادع' },
     { id: 'tiny-dog', name: 'كلب صغنن' }, { id: 'chipmunk', name: 'قطة سنجاب' }, { id: 'elephant-tune', name: 'فيل بيغني' },
@@ -34,7 +37,7 @@ export const SOUND_GROUPS: { title: string; sounds: { id: string; name: string }
   ] },
 ]
 export const CUSTOM = 'custom'
-export const DEFAULT_PICK: Record<PickStyle, string> = { assigned: 'goat', reminder: 'boing', overdue: 'chicken' }
+export const DEFAULT_PICK: Record<PickStyle, string> = { assigned: 'zaghrouta', reminder: 'wedding', overdue: 'chicken' }
 export const soundName = (id: string) =>
   id === CUSTOM ? 'صوت من عندك' : SOUND_GROUPS.flatMap((g) => g.sounds).find((s) => s.id === id)?.name ?? id
 

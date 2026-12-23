@@ -170,12 +170,12 @@ describe('ring picks', () => {
   })
   afterEach(() => { vi.unstubAllGlobals() })
   it('starts on the funny sounds, and every pick has a file', () => {
-    expect(getPicks()).toEqual({ assigned: 'goat', reminder: 'boing', overdue: 'chicken' })
+    expect(getPicks()).toEqual({ assigned: 'zaghrouta', reminder: 'wedding', overdue: 'chicken' })
     for (const s of SOUND_GROUPS.flatMap((x) => x.sounds)) expect(existsSync(`public/sounds/lib/${s.id}.mp3`), s.id).toBe(true)
   })
   it('moves old picks to the funny ones but keeps an uploaded sound', () => {
     localStorage.setItem('madar-ring-pick-v2', JSON.stringify({ assigned: 'crystal', overdue: 'custom' }))
-    expect(getPicks()).toEqual({ assigned: 'goat', reminder: 'boing', overdue: 'custom' })
+    expect(getPicks()).toEqual({ assigned: 'zaghrouta', reminder: 'wedding', overdue: 'custom' })
   })
   it('remembers a new pick', () => {
     setPick('assigned', 'duck')
