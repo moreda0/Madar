@@ -98,14 +98,26 @@ export function leadsOf(s: { units: OrgUnit[]; memberships: Membership[] }, user
   return people.filter((m) => m.role === 'admin' && m.userId !== userId).map((m) => m.userId)
 }
 
-/** People this user can assign work to in a company */
+/** Colleagues this person may ask for work without leading them: the employees. Not the managers or admins, and a viewer asks nobody */
+export function peersOf(s: { memberships: Membership[] }, userId: ID, companyId: ID): Membership[] {
+  const role = roleIn(s.memberships, userId, companyId)
+  if (role !== 'employee' && role !== 'manager') return []
+  return s.memberships.filter((m) => m.companyId === companyId && m.userId !== userId && m.role === 'employee')
+}
+
+/** Is this work asked for by someone who doesn't lead the person doing it? The server works it out the same way */
+export function isPeerWork(s: { units: OrgUnit[]; memberships: Membership[] }, actorId: ID, t: Pick<Task, 'companyId' | 'creatorId' | 'assigneeId'>): boolean {
+  return !!t.assigneeId && t.assigneeId !== t.creatorId && !teamOf(s, actorId, t.companyId).some((m) => m.userId === t.assigneeId)
+}
+
+/** People this user can give work to in a company: themselves, whoever they lead, and their colleagues */
 export function assignableUsers(
   s: { units: OrgUnit[]; memberships: Membership[]; users: User[] },
   userId: ID,
   companyId: ID,
 ): User[] {
   const role = roleIn(s.memberships, userId, companyId)
-  const ids = role ? [userId, ...teamOf(s, userId, companyId).map((m) => m.userId)] : []
+  const ids = role ? [userId, ...[...teamOf(s, userId, companyId), ...peersOf(s, userId, companyId)].map((m) => m.userId)] : []
   return s.users.filter((u) => ids.includes(u.id))
 }
 

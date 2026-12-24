@@ -124,6 +124,15 @@ language sql stable security definer set search_path = public as $$
   where kind = 'memberships' and not deleted and data ->> 'userId' <> private.me() and data ->> 'companyId' = any (private.my_seen_companies())
 $$;
 
+-- "company:person" for the colleagues I may ask for work without leading them: the employees, never the managers or
+-- admins. A viewer asks nobody. It gives no sight of their other work
+create or replace function private.my_peers() returns text[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg((p.data ->> 'companyId') || ':' || (p.data ->> 'userId')), '{}') from records me join records p on p.data ->> 'companyId' = me.data ->> 'companyId'
+  where me.kind = 'memberships' and not me.deleted and me.data ->> 'userId' = private.me() and me.data ->> 'role' in ('employee', 'manager')
+    and p.kind = 'memberships' and not p.deleted and p.data ->> 'userId' <> private.me() and p.data ->> 'role' = 'employee'
+$$;
+
 create or replace function private.my_coworkers() returns text[]
 language sql stable security definer set search_path = public as $$
   select coalesce(array_agg(distinct data ->> 'userId'), '{}') from records
@@ -284,6 +293,7 @@ declare
   role   text;
   admin  boolean;
   leads  boolean;
+  lead   boolean; -- does the caller lead the person a task goes to
   full_  boolean;
   old_e  text; new_e text; ph text;
   comp   jsonb;
@@ -372,17 +382,30 @@ begin
       end if;
       if nw ->> 'creatorId' is distinct from cur ->> 'creatorId' or nw ->> 'createdAt' is distinct from cur ->> 'createdAt' then perform private.no('forbidden'); end if;
       if nw ->> 'companyId' is distinct from c and not owner and private.role_of(me, nw ->> 'companyId') is null then perform private.no('forbidden'); end if;
-      -- nobody rates their own work, and comments can't be rewritten
-      if (nw -> 'rating') is distinct from (cur -> 'rating') and nw ? 'rating' and (nw ->> 'assigneeId' = me or nw ->> 'ratedBy' is distinct from me) then perform private.no('forbidden'); end if;
+      -- comments can't be rewritten
       if not admin and exists (select 1 from jsonb_array_elements(coalesce(cur -> 'comments', '[]')) o
         where o ->> 'userId' is distinct from me and not coalesce(nw -> 'comments', '[]') @> jsonb_build_array(o)) then perform private.no('forbidden'); end if;
     end if;
     if exists (select 1 from jsonb_array_elements(coalesce(nw -> 'comments', '[]')) n
       where n ->> 'userId' is distinct from me and not coalesce(cur -> 'comments', '[]') @> jsonb_build_array(n)) then perform private.no('forbidden'); end if;
+    lead := owner or coalesce(((nw ->> 'companyId') || ':' || (nw ->> 'assigneeId')) = any (private.my_people()), false);
     if nw ->> 'assigneeId' is not null and (nw ->> 'assigneeId' is distinct from cur ->> 'assigneeId' or nw ->> 'companyId' is distinct from cur ->> 'companyId') then
       if private.role_of(nw ->> 'assigneeId', nw ->> 'companyId') is null and not owner then perform private.no('not-in-company'); end if;
-      if not owner and nw ->> 'assigneeId' <> me and not ((nw ->> 'companyId') || ':' || (nw ->> 'assigneeId')) = any (private.my_people()) then perform private.no('forbidden'); end if;
+      if not owner and nw ->> 'assigneeId' <> me and not lead then
+        if not ((nw ->> 'companyId') || ':' || (nw ->> 'assigneeId')) = any (private.my_peers()) then perform private.no('forbidden'); end if;
+      end if;
+      -- a rating someone earned can't be passed on to another person
+      if cur ? 'rating' and not (admin or lead) then perform private.no('forbidden'); end if;
+      -- asked for by a colleague: stays out of the score
+      nw := nw - 'peer' || case when lead or nw ->> 'assigneeId' = nw ->> 'creatorId' then '{}' else '{"peer": true}'::jsonb end;
+    elsif cur is not null and nw ->> 'assigneeId' is not null then
+      nw := nw - 'peer' || case when cur ? 'peer' then jsonb_build_object('peer', cur -> 'peer') else '{}' end;
+    else
+      nw := nw - 'peer';
     end if;
+    -- the stars feed the score: they come from whoever leads this person, never from the person or a colleague
+    if ((nw -> 'rating') is distinct from (cur -> 'rating') or (nw -> 'ratedBy') is distinct from (cur -> 'ratedBy'))
+      and (nw ->> 'assigneeId' = me or not (admin or lead) or (nw ? 'rating' and nw ->> 'ratedBy' is distinct from me)) then perform private.no('forbidden'); end if;
     -- finishing times feed the score: never in the future, and at most a day back (work finished with no network)
     if nw ->> 'completedAt' is distinct from cur ->> 'completedAt' and nw ->> 'completedAt' is not null then
       nw := nw || jsonb_build_object('completedAt', private.sane(nw ->> 'completedAt', now() - interval '1 day'));

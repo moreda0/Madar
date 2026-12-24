@@ -26,7 +26,7 @@ export const lastMonths = (n: number, from = monthKey()) => Array.from({ length:
 export type PartKey = 'delivery' | 'punctuality' | 'plan' | 'rating' | 'quality'
 
 export const PARTS: { key: PartKey; label: string; weight: number; hint: string }[] = [
-  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه مش داخلة' },
+  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه أو زميله بيطلبها منه مش داخلة' },
   { key: 'punctuality', label: 'الالتزام بالمواعيد', weight: 20, hint: 'أيام الحضور في الميعاد والانصراف في الميعاد، من كل أيام الشغل (الغياب من غير إجازة بيتحسب لو الشركة مفعّلاه)' },
   { key: 'plan', label: 'تنفيذ خطة اليوم', weight: 15, hint: 'المهام اللي اتسلمت في نفس اليوم من اللي اتختارت مع الحضور' },
   { key: 'rating', label: 'تقييم المدير', weight: 20, hint: 'متوسط تقييم المدير الشهري' },
@@ -131,8 +131,8 @@ export function monthScore(data: ScoreInput, userId: ID, companyId: ID, key: str
   const mine = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId === userId)
 
   // tasks due this month that are already decidable (handed over, or past due)
-  // …given by someone else: work people set for themselves doesn't raise or lower their score
-  const due = mine.filter((t) => t.creatorId !== userId && inMonth(t.dueAt, key) && (deliveredAt(t) || new Date(t.dueAt!) < now))
+  // …given by someone who leads them: work people set for themselves or ask of each other doesn't raise or lower a score
+  const due = mine.filter((t) => t.creatorId !== userId && !t.peer && inMonth(t.dueAt, key) && (deliveredAt(t) || new Date(t.dueAt!) < now))
   const onTime = due.filter((t) => { const d = deliveredAt(t); return d && new Date(d) <= new Date(t.dueAt!) })
 
   const att = data.attendance.filter((a) => a.userId === userId && a.companyId === companyId && inMonth(a.checkInAt, key))

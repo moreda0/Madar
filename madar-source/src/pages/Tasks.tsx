@@ -17,7 +17,7 @@ export function Tasks() {
   const all = useVisibleTasks()
   const me = useStore((s) => s.currentUserId)!
   const [q, setQ] = useState('')
-  const [who, setWho] = useState<'all' | 'me' | 'others'>('all')
+  const [who, setWho] = useState<'all' | 'me' | 'others' | 'asked'>('all')
   const [prio, setPrio] = useState<Priority | 'all'>('all')
   const [showDone, setShowDone] = useState(false)
 
@@ -25,7 +25,7 @@ export function Tasks() {
     const needle = q.trim()
     return all
       .filter((t) => !needle || t.title.includes(needle) || t.description.includes(needle))
-      .filter((t) => who === 'all' || (who === 'me' ? t.assigneeId === me : t.assigneeId !== me))
+      .filter((t) => who === 'all' || (who === 'me' ? t.assigneeId === me : t.assigneeId !== me && (who === 'others' || t.creatorId === me)))
       .filter((t) => prio === 'all' || t.priority === prio)
   }, [all, q, who, prio, me])
 
@@ -47,6 +47,7 @@ export function Tasks() {
             <option value="all">كل الناس</option>
             <option value="me">مهامي أنا</option>
             <option value="others">مهام الفريق</option>
+            <option value="asked">اللي طلبتها من غيري</option>
           </select>
           <select className="select" style={{ width: 'auto' }} value={prio} onChange={(e) => setPrio(e.target.value as Priority | 'all')} aria-label="الأولوية">
             <option value="all">كل الأولويات</option>

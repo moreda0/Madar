@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useStore, useUI } from '../lib/store'
-import { assignableUsers, useMyCompanies } from '../lib/access'
+import { assignableUsers, isPeerWork, useMyCompanies } from '../lib/access'
 import type { Priority, Task, TaskStatus } from '../lib/types'
 import { fromLocalInput, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, toLocalInput, uid, UNIT_LABEL } from '../lib/utils'
 import { Overlay } from './ui'
@@ -112,6 +112,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
           <select className="select" value={t.assigneeId ?? ''} onChange={(e) => set('assigneeId', e.target.value || undefined)}>
             {people.map((u) => <option key={u.id} value={u.id}>{u.id === me ? `أنا (${u.name})` : u.name}</option>)}
           </select>
+          {(t.assigneeId === initial.assigneeId && t.companyId === initial.companyId ? initial.peer : isPeerWork({ units, memberships }, me, t)) && <small className="soft">طلب من زميل: هيوصله إشعار باسمك، ومش بيتحسب في درجة أدائه</small>}
         </label>
         <label className="field">
           <span>الميعاد</span>

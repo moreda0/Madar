@@ -9,12 +9,12 @@ import { isComplex, localAssistant, type AssistantData } from '../../src/lib/ass
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
 import { did } from '../../src/lib/words'
-import { canSeeTask, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
+import { assignableUsers, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
 import { emptyData, useStore } from '../../src/lib/store'
-import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task } from '../../src/lib/types'
+import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task, User } from '../../src/lib/types'
 
 describe('merge (same cases run in Postgres)', () => {
   for (const c of cases) it(c.name, () => expect(same(merge3(c.cur, c.base, c.mine), c.out)).toBe(true))
@@ -52,6 +52,17 @@ const memberships: Membership[] = [
   { userId: 'emp', companyId: 'c', role: 'employee', unitId: 'u2' }, { userId: 'other', companyId: 'c', role: 'employee', unitId: 'u3' },
 ]
 describe('who leads whom', () => {
+  it('colleagues ask each other for work, never the managers, and it stays out of the score', () => {
+    const ms: Membership[] = [...memberships, { userId: 'eye', companyId: 'c', role: 'viewer' }]
+    const s = { units, memberships: ms, users: ms.map((m) => ({ id: m.userId, name: m.userId, initials: '' })) as User[] }
+    const ids = (who: string) => assignableUsers(s, who, 'c').map((u) => u.id)
+    expect(ids('emp')).toEqual(['emp', 'other'])
+    expect(ids('mgr')).toEqual(['mgr', 'emp', 'other'])
+    expect(ids('eye')).toEqual(['eye'])
+    expect(ids('boss')).toHaveLength(5)
+    const peer = (creatorId: string, assigneeId: string) => isPeerWork(s, creatorId, { companyId: 'c', creatorId, assigneeId })
+    expect([peer('emp', 'other'), peer('mgr', 'other'), peer('mgr', 'emp'), peer('boss', 'emp'), peer('emp', 'emp')]).toEqual([true, true, false, false, false])
+  })
   it('viewer sees everyone, leads nobody, and works only on their own tasks', () => {
     const ms: Membership[] = [...memberships, { userId: 'eye', companyId: 'c', role: 'viewer' }]
     const s = { units, memberships: ms }
@@ -82,6 +93,7 @@ describe('monthly score', () => {
   })
   it('sent back and past due counts as late', () => expect(part(score([task({ dueAt, status: 'doing' })]), 'delivery')).toBe(0))
   it('my own tasks neither help nor hurt', () => expect(part(score([task({ dueAt, creatorId: 'emp', status: 'done', completedAt: dueAt })]), 'delivery')).toBeNull())
+  it('neither does what a colleague asked for', () => expect(part(score([task({ dueAt, creatorId: 'other', peer: true, status: 'done', completedAt: dueAt })]), 'delivery')).toBeNull())
   it('the day plan counts what was done that day', () => {
     const t1 = task({ id: 'a', status: 'done', completedAt: '2026-12-10T12:00:00Z' }), t2 = task({ id: 'b', status: 'done', completedAt: '2026-12-15T12:00:00Z' })
     const a: AttendanceRecord = { id: 'x', userId: 'emp', companyId: 'c', checkInAt: '2026-12-10T07:00:00Z', checkOutAt: '2026-12-10T15:00:00Z', method: 'gps', late: false, plannedTaskIds: ['a', 'b'] }

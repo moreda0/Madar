@@ -4,6 +4,7 @@ import { useStore, useUI } from '../lib/store'
 import { assistantContext, isComplex, localAssistant, whenLabel, type AssistantAction, type AssistantData } from '../lib/assistant'
 import { useChat, type Msg } from '../lib/chat'
 import { askOnline, onlineAssistantReady } from '../lib/sync'
+import { assignableUsers } from '../lib/access'
 import { PRIORITY_LABEL, STATUS_LABEL, uid } from '../lib/utils'
 import type { Priority, TaskStatus } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
@@ -26,7 +27,7 @@ function cleanActions(rows: Record<string, string | null>[], d: AssistantData): 
   for (const r of rows) {
     if (r.type === 'create_task' && r.title && d.companies.some((c) => c.id === r.companyId)) {
       const due = r.dueAt && !isNaN(Date.parse(r.dueAt)) ? new Date(r.dueAt).toISOString() : undefined
-      out.push({ type: 'create_task', title: r.title, companyId: r.companyId!, dueAt: due, priority: (['low', 'medium', 'high', 'urgent'].includes(r.priority ?? '') ? r.priority : 'medium') as Priority, assigneeId: d.users.some((u) => u.id === r.assigneeId) ? r.assigneeId! : d.me })
+      out.push({ type: 'create_task', title: r.title, companyId: r.companyId!, dueAt: due, priority: (['low', 'medium', 'high', 'urgent'].includes(r.priority ?? '') ? r.priority : 'medium') as Priority, assigneeId: assignableUsers(d, d.me, r.companyId!).some((u) => u.id === r.assigneeId) ? r.assigneeId! : d.me })
     } else if (r.type === 'set_status' && d.tasks.some((t) => t.id === r.taskId) && ['todo', 'doing', 'review', 'done'].includes(r.status ?? '')) {
       out.push({ type: 'set_status', taskId: r.taskId!, status: r.status as TaskStatus })
     } else if (r.type === 'open' && r.path && /^\/[a-z]*$/.test(r.path)) {

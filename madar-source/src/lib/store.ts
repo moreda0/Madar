@@ -17,7 +17,7 @@ import type {
   Task,
   User,
 } from './types'
-import { leadsOf, roleIn } from './access'
+import { isPeerWork, leadsOf, roleIn } from './access'
 import { kpiPeriodKey } from './performance'
 import { buildSeed } from './seed'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
@@ -215,15 +215,17 @@ export const useStore = create<State>()(
         addTask: (t, actorId) => {
           const id = uid('t_')
           const now = new Date().toISOString()
-          set((s) => ({ tasks: [{ ...t, id, comments: [], createdAt: now, ...(t.status === 'done' ? { completedAt: now } : t.status === 'review' ? { submittedAt: now } : {}) }, ...s.tasks] }))
+          const peer = isPeerWork(get(), actorId, t)
+          set((s) => ({ tasks: [{ ...t, peer: peer || undefined, id, comments: [], createdAt: now, ...(t.status === 'done' ? { completedAt: now } : t.status === 'review' ? { submittedAt: now } : {}) }, ...s.tasks] }))
           if (t.assigneeId && t.assigneeId !== actorId)
-            push({ userId: t.assigneeId, companyId: t.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة جديدة`, body: t.title, taskId: id })
+            push({ userId: t.assigneeId, companyId: t.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${peer ? `${did(userOf(actorId), 'طلبت', 'طلب')} منك مهمة جديدة` : `${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة جديدة`}`, body: t.title, taskId: id })
           return id
         },
         updateTask: (id, patch, actorId) => {
           const before = get().tasks.find((t) => t.id === id)
           if (!before) return
           const next: Task = { ...before, ...patch }
+          if (next.assigneeId !== before.assigneeId || next.companyId !== before.companyId) next.peer = isPeerWork(get(), actorId, next) || undefined
           if (patch.status && patch.status !== before.status) {
             const now = new Date().toISOString()
             next.completedAt = patch.status === 'done' ? now : undefined
@@ -233,7 +235,7 @@ export const useStore = create<State>()(
           set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? next : t)) }))
 
           if (patch.assigneeId && patch.assigneeId !== before.assigneeId && patch.assigneeId !== actorId)
-            push({ userId: patch.assigneeId, companyId: next.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة`, body: next.title, taskId: id })
+            push({ userId: patch.assigneeId, companyId: next.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${next.peer ? `${did(userOf(actorId), 'طلبت', 'طلب')} منك مهمة` : `${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة`}`, body: next.title, taskId: id })
 
           if (patch.status && patch.status !== before.status) {
             const watchers = new Set([next.creatorId, next.assigneeId].filter(Boolean) as ID[])

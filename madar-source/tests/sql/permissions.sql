@@ -119,11 +119,31 @@ select t.ok('assignee can''t delete', t.push('tasks', 't1', t.get('tasks', 't1')
 select t.ok('comment as someone else', t.edit('tasks', 't1', '{"comments":[{"id":"c0","userId":"u2","text":"ok"}]}') = 'forbidden');
 select t.ok('done time not in the past', t.edit('tasks', 't1', '{"status":"done","completedAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.get('tasks', 't1') ->> 'completedAt')::timestamptz > now() - interval '25 hours');
 select t.ok('own task', t.push('tasks', 't4', '{"id":"t4","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u4","status":"todo"}') = 'ok');
-select t.ok('assign to a colleague', t.push('tasks', 't5', '{"id":"t5","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u5","status":"todo"}') = 'forbidden');
+select t.ok('ask a colleague', t.push('tasks', 't5', '{"id":"t5","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u5","status":"todo","comments":[]}') = 'ok' and t.sees('tasks') = 't1,t4,t5');
+select t.ok('it stays out of the score', t.get('tasks', 't5') -> 'peer' = 'true' and t.edit('tasks', 't5', '{"peer":false}') = 'ok' and t.get('tasks', 't5') -> 'peer' = 'true');
+select t.ok('own work is not marked', not t.get('tasks', 't4') ? 'peer');
+select t.ok('not a manager, an admin or the owner', t.push('tasks', 'x1', '{"id":"x1","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u3","status":"todo"}') = 'forbidden'
+  and t.push('tasks', 'x2', '{"id":"x2","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u2","status":"todo"}') = 'forbidden'
+  and t.push('tasks', 'x3', '{"id":"x3","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u1","status":"todo"}') = 'forbidden');
+select t.ok('not someone from another company', t.push('tasks', 'x4', '{"id":"x4","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u6","status":"todo"}') = 'not-in-company');
+select t.ok('not in someone else''s name', t.push('tasks', 'x5', '{"id":"x5","companyId":"c1","title":"D","creatorId":"u2","assigneeId":"u5","status":"todo"}') = 'forbidden');
+select t.ok('a new task can''t bring its own rating', t.push('tasks', 'x6', '{"id":"x6","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u4","status":"done","rating":5,"ratedBy":"u4"}') = 'forbidden'
+  and t.push('tasks', 'x7', '{"id":"x7","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u5","status":"done","rating":5,"ratedBy":"u4"}') = 'forbidden');
+select t.ok('given work can''t be passed on', t.edit('tasks', 't1', '{"assigneeId":"u5"}') = 'forbidden');
+select t.as('peer'), t.ok('the colleague gets it, and nothing else of theirs', t.sees('tasks') = 't2,t5' and t.edit('tasks', 't5', '{"status":"done"}') = 'ok');
+select t.ok('but can''t change what was asked', t.edit('tasks', 't5', '{"title":"y"}') = 'forbidden' and t.push('tasks', 't5', t.get('tasks', 't5'), null, true) = 'forbidden');
+select t.as('emp'), t.ok('no stars between colleagues', t.edit('tasks', 't5', '{"rating":5,"ratedBy":"u4"}') = 'forbidden');
+select t.as('admin'), t.ok('the admin rates it', t.edit('tasks', 't5', '{"rating":3,"ratedBy":"u2"}') = 'ok');
+select t.as('emp'), t.ok('and that rating stays put', t.edit('tasks', 't5', '{"rating":null}') = 'forbidden' and t.push('tasks', 't5', t.get('tasks', 't5') - 'rating' - 'ratedBy', t.get('tasks', 't5')) = 'forbidden' and t.edit('tasks', 't5', '{"assigneeId":"u4"}') = 'forbidden');
+select t.as('admin'), t.ok('given by an admin, it counts', t.edit('tasks', 't5', '{"assigneeId":"u4"}') = 'ok' and t.edit('tasks', 't5', '{"assigneeId":"u5"}') = 'ok' and not t.get('tasks', 't5') ? 'peer');
+select t.push('tasks', 't5', t.get('tasks', 't5'), null, true) \g /dev/null
+select t.as('emp') \g /dev/null
 select t.ok('rate own task', t.edit('tasks', 't4', '{"rating":5,"ratedBy":"u4"}') = 'forbidden');
 select t.ok('task elsewhere', t.push('tasks', 't6', '{"id":"t6","companyId":"c2","title":"D","creatorId":"u4","status":"todo"}') = 'forbidden');
 select t.as('lead'), t.ok('lead assigns to team', t.push('tasks', 't7', '{"id":"t7","companyId":"c1","title":"D","creatorId":"u3","assigneeId":"u4","status":"todo"}') = 'ok');
-select t.ok('lead not outside team', t.push('tasks', 't8', '{"id":"t8","companyId":"c1","title":"D","creatorId":"u3","assigneeId":"u5","status":"todo"}') = 'forbidden');
+select t.ok('counts', not t.get('tasks', 't7') ? 'peer');
+select t.ok('outside the team a lead asks like any colleague', t.push('tasks', 't8', '{"id":"t8","companyId":"c1","title":"D","creatorId":"u3","assigneeId":"u5","status":"todo"}') = 'ok' and t.get('tasks', 't8') -> 'peer' = 'true' and t.edit('tasks', 't8', '{"rating":5,"ratedBy":"u3"}') = 'forbidden');
+select t.push('tasks', 't8', t.get('tasks', 't8'), null, true) \g /dev/null
 select t.ok('lead rates', t.edit('tasks', 't1', '{"rating":4,"ratedBy":"u3"}') = 'ok');
 
 -- two people editing one task at once keep both edits

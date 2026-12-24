@@ -100,6 +100,8 @@ export interface Task {
   rating?: number // 1..5 quality rating given when the task is done
   ratedBy?: ID
   meetingId?: ID // came out of a meeting's minutes
+  /** asked for by a colleague who doesn't lead this person: stays out of the score. The server decides it */
+  peer?: boolean
 }
 
 export type NotificationKind =

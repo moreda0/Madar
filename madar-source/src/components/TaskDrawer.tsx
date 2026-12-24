@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
-import { canEditTask, canSeeTask, canWorkOn, roleIn, useCompanyMap, useUserMap } from '../lib/access'
+import { canEditTask, canSeeTask, canWorkOn, roleIn, teamOf, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { TaskEditor } from './TaskForm'
@@ -34,7 +34,8 @@ export function TaskDrawer() {
   const canEdit = canEditTask({ units, memberships }, me, task)
   const canWork = canWorkOn({ units, memberships }, me, task)
   const canDelete = role === 'admin' || task.creatorId === me
-  const canRate = task.assigneeId !== me && (role === 'admin' || role === 'manager' || task.creatorId === me)
+  // the stars feed the score, so they belong to whoever leads this person
+  const canRate = task.assigneeId !== me && (role === 'admin' || teamOf({ units, memberships }, me, task.companyId).some((m) => m.userId === task.assigneeId))
   const unit = units.find((u) => u.id === task.unitId)
   const due = dueLabel(task.dueAt)
   const subDone = task.subtasks.filter((s) => s.done).length
@@ -100,7 +101,7 @@ export function TaskDrawer() {
           </Info>
           <Info label="تذكير قبل الميعاد">{REMIND_OPTIONS.find((o) => o.v === task.remindBefore)?.label ?? `قبلها بـ ${task.remindBefore} دقيقة`}</Info>
           <Info label="تابعة لـ">{unit ? `${UNIT_LABEL[unit.type]}: ${unit.name}` : 'الشركة كلها'}</Info>
-          <Info label="أنشأها">{users[task.creatorId]?.name ?? '—'}</Info>
+          <Info label={task.peer ? 'طلبها' : 'أنشأها'}>{users[task.creatorId]?.name ?? '—'}</Info>
           {task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}
           {task.completedAt && <Info label="خلصت">{fmtDay(task.completedAt)} · <span className="num">{fmtTime(task.completedAt)}</span></Info>}
         </div>
@@ -110,7 +111,7 @@ export function TaskDrawer() {
             <a className="btn wa" href={waLink(assignee.phone, taskMessage(task, assignee, company))} target="_blank" rel="noreferrer">
               <Icon name="whatsapp" size={18} />{' ابعتها لـ '}{assignee.name} على واتساب
             </a>
-          ) : canEdit && (
+          ) : role === 'admin' && (
             <div className="muted" style={{ fontSize: 13 }}>
               <Icon name="whatsapp" size={14} />{' عشان تبعتها لـ '}{assignee.name}{' على واتساب، ضيف رقمه من'}{' '}
               <button className="btn ghost sm" onClick={() => { close(); nav('/org') }}>الهيكل التنظيمي</button>
