@@ -441,6 +441,21 @@ export function downloadBackup() {
   a.download = `madar-backup-${new Date().toISOString().slice(0, 16).replace(/[T:]/g, '-')}.json`
   a.click()
   setTimeout(() => URL.revokeObjectURL(url), 10000)
+  const email = useSync.getState().email
+  const me = email && s.users.find((u) => u.email?.toLowerCase() === email.toLowerCase())
+  if (me) s.updateUser(me.id, { backupAt: file.exportedAt })
+}
+
+export interface ServerBackup { id: number; at: string; count: number }
+/** The nightly copies, newest first (supabase/backup.sql). null = not the owner, or couldn't ask */
+export async function serverBackups(): Promise<ServerBackup[] | null> {
+  if (!channel || !newServer || !isOwnerRole(useSync.getState().role)) return null
+  const { data, error } = await getClient()!.rpc('list_backups')
+  return error ? null : (data as ServerBackup[])
+}
+export async function readServerBackup(id: number) {
+  const { data, error } = await getClient()!.rpc('get_backup', { p_id: id })
+  return error || !data ? null : parseBackup(JSON.stringify(data))
 }
 
 /** Reads a backup file, the older format too. null = not one of ours */
@@ -467,6 +482,9 @@ export async function restoreBackup(data: Data): Promise<string | undefined> {
     if (!isOwnerRole(useSync.getState().role)) return 'استرجاع النسخة لصاحب مدار بس'
     if (!navigator.onLine) return 'لازم يكون فيه نت عشان نرجّع النسخة'
     await sendAll()
+    // a copy of how things are now, so the restore itself can be undone
+    const { error } = await getClient()!.rpc('backup_now')
+    if (error && !isMissing(error)) return arabicError(error.message)
     const err = await uploadRows(rowsOf(data))
     if (!err) await fullPull()
     return err

@@ -9,6 +9,7 @@ import { TaskRow } from '../components/TaskRow'
 import { Empty, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PushCard } from '../components/PushCard'
+import { BackupCard } from '../components/BackupCard'
 
 const byUrgency = (a: Task, b: Task) =>
   (a.dueAt ? new Date(a.dueAt).getTime() : Infinity) - (b.dueAt ? new Date(b.dueAt).getTime() : Infinity) ||
@@ -53,6 +54,7 @@ export function Today() {
       </div>
 
       <PushCard brief />
+      <BackupCard />
 
       <div className="grid grid-3">
         <div className="card glow row span-2" style={{ gap: 16 }}>

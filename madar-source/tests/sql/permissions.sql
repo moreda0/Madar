@@ -273,6 +273,30 @@ select t.ok('signed out everywhere', not exists (select 1 from auth.sessions s j
 select t.ok('others untouched', (select count(*) from auth.users where encrypted_password = 'old') = 2 and (select count(*) from auth.sessions) = 2);
 select t.ok('anon can''t', not has_function_privilege('anon', 'reset_password(text)', 'execute'));
 
+-- backups: the owner only, the same shape as the app's file, and old ones thin out
+set role authenticated;
+create function pg_temp.try(q text) returns text language plpgsql as $$ declare r text; begin execute q into r; return r; exception when others then return sqlerrm; end $$;
+select t.as(who), t.ok(who || ' backups', pg_temp.try('select count(*) from list_backups()') = 'owner-only' and pg_temp.try('select get_backup(1)') = 'owner-only' and pg_temp.try('select backup_now()') = 'owner-only')
+  from unnest(array['admin', 'emp', 'stranger']) who;
+select t.ok('table closed', pg_temp.try('select count(*) from private.backups') like 'permission denied%');
+select t.as('owner'), t.ok('owner makes one', backup_now() is not null);
+select t.ok('owner lists it', (select count(*) from list_backups()) = 1);
+create temp table bk as select get_backup((select id from list_backups() limit 1)) d;
+select t.ok('app format', d ->> 'app' = 'madar' and jsonb_typeof(d #> '{data,users}') = 'array' and jsonb_typeof(d #> '{data,companies}') = 'array' and not d -> 'data' ? 'notifications') from bk;
+reset role;
+select t.ok('complete', (select sum(jsonb_array_length(value)) from bk, jsonb_each(d -> 'data')) = (select count(*) from records where not deleted and kind <> 'notifications'));
+select t.ok('anon can''t', not has_function_privilege('anon', 'list_backups()', 'execute') and not has_function_privilege('anon', 'get_backup(bigint)', 'execute') and not has_function_privilege('anon', 'backup_now()', 'execute') and not has_function_privilege('authenticated', 'private.backup()', 'execute'));
+select t.ok('nightly', (select count(*) from cron.job where jobname = 'madar-backup') = 1);
+insert into private.backups (at, count, data) select now() - n * interval '1 day', 1, '{}' from generate_series(1, 90) n;
+select private.backup();
+select t.ok('14 days all kept', (select count(*) from private.backups where count = 1 and at > now() - interval '13 days 1 hour') = 13);
+select t.ok('then weekly', (select count(*) = count(distinct date_trunc('week', at)) and count(*) between 5 and 8 from private.backups where at < now() - interval '14 days'));
+select t.ok('60 days at most', not exists (select 1 from private.backups where at < now() - interval '60 days'));
+begin;
+update records set deleted = true where kind = 'users';
+select t.ok('no empty copy', private.backup() is null);
+rollback;
+
 -- old open rules are gone, and anon has nothing
 select t.ok('one policy', (select count(*) from pg_policies where tablename in ('records', 'workspace_members')) = 1);
 select t.ok('anon', not has_table_privilege('anon', 'records', 'select') and not has_function_privilege('anon', 'claim_workspace(text)', 'execute') and not has_function_privilege('authenticated', 'merge_record(text,text,jsonb,jsonb)', 'execute'));

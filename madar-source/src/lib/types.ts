@@ -17,6 +17,7 @@ export interface User {
   gender?: 'f' | 'm' // how alerts speak about this person, masculine when not set
   initials: string
   adminTitle?: string // shown instead of "مدير عام" for this person, the role itself stays the same
+  backupAt?: string // the owner's last backup file download
 }
 
 export interface Geofence {

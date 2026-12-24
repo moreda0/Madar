@@ -12,7 +12,7 @@
 - حضور وانصراف بالموقع (GPS + نطاق حول المقر) أو بكود QR / كود يدوي (السيرفر بيراجع الكود)، مربوط بخطة مهام اليوم، ولوحة حضور الفريق للمديرين
 - إجازات بطلب وموافقة، تقييم شهري وسنوي وترقيات، ومؤشرات متدرجة بتتحسب بعد اعتماد المدير
 - اجتماعات بتتحول لمحضر ومهام، مساعد، واتساب رايح جاي، وحضور من أودو
-- نسخة احتياطية كاملة ورجوعها (لصاحب مدار بس)
+- نسخة احتياطية تلقائية كل ليلة، ونسخة تتنزل على الجهاز، ورجوع أي واحدة فيهم (لصاحب مدار بس)
 
 من غير سيرفر، البيانات محفوظة على الجهاز (IndexedDB). مع Supabase، كل الأجهزة بتتزامن والصلاحيات بتتطبق على السيرفر نفسه.
 
@@ -35,12 +35,13 @@ GPS, camera QR scanning, system notifications and install need HTTPS (or localho
 - `public/sw.js` offline cache + notification clicks · `public/manifest.webmanifest`
 
 ## Server
-Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`, `password.sql`. All of them can be run again. The project's address is written once, in `push.sql`. `undo-0.14.sql` puts the 0.13 rules back.
+Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`, `password.sql`, `backup.sql`. All of them can be run again. The project's address is written once, in `push.sql`. `undo-0.14.sql` puts the 0.13 rules back.
 
 - The app never writes to `records` directly. It calls `push_records` with each edit and the version it started from; the server checks the person's role (`private.guard`) and merges field by field (`private.merge3`, the twin of `src/lib/merge.ts`; both run `tests/merge-cases.json`). Refused edits are undone on the device.
 - Reading is limited by the `records_read` policy: own records, the units a manager leads, or the whole company for its admin and for a viewer, who changes only their own work. `workspace_members` is not readable at all.
 - First sign-in needs the invite code shown to the admin in Org → Team. `new_invite` makes a new one and cuts off the account that used the old one.
 - A forgotten password: the owner makes a temporary one in Org → Team (`reset_password`, owner only). It signs the person out everywhere, and the app asks them for their own password when they sign in with it.
+- `private.backup` copies the records every night into `private.backups` (14 days, then one a week up to 60 days). Only the owner can list or restore them, in Settings; a restore first copies how things are now. They live in the same database, so the app also asks the owner to download a file once a week.
 - Removing someone from their last company removes their sign-in. Deleting a company keeps its records marked `deleted_with`, and `restore_company` brings them back.
 - Functions: `madar-assistant` verifies the JWT; `madar-push`, `madar-meetings`, `madar-whatsapp` and `madar-odoo` run with JWT verification off and check the caller themselves.
 - `madar-whatsapp` needs its own cron job (every 2 minutes, body `{"tick": true}`), made from Supabase → Integrations → Cron.

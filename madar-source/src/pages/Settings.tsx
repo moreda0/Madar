@@ -5,10 +5,10 @@ import { useMe } from '../lib/access'
 import { requestSystemNotifications } from '../lib/reminders'
 import { enablePush, pushState, type PushState } from '../lib/push'
 import { CUSTOM, SOUND_GROUPS, getPicks, hasCustom, playRing, playSound, ringOn, setCustom, setPick, setRingOn, type PickStyle } from '../lib/ring'
-import { fmtDay, initialsOf } from '../lib/utils'
+import { fmtDay, fmtTime, initialsOf } from '../lib/utils'
 import { Avatar } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { deletedCompanies, downloadBackup, parseBackup, restoreBackup, restoreCompany, useIsOwner, useSync, type DeletedCompany } from '../lib/sync'
+import { deletedCompanies, downloadBackup, parseBackup, readServerBackup, restoreBackup, restoreCompany, serverBackups, useIsOwner, useSync, type DeletedCompany, type ServerBackup } from '../lib/sync'
 import { SyncCard, logoutEverywhere, syncOn } from '../components/Sync'
 import { OdooCard } from '../components/OdooCard'
 
@@ -60,14 +60,23 @@ export function Settings() {
   }
 
   const [restoring, setRestoring] = useState(false)
-  const restore = async (f: File) => {
-    const b = parseBackup(await f.text())
-    if (!b) return toast({ title: 'الملف ده مش نسخة احتياطية من مدار', tone: 'warn' })
-    if (!(await ask(`نرجّع ${b.count} سجل من النسخة${b.at ? ` بتاعة ${fmtDay(b.at)}` : ''}؟ اللي في النسخة هيرجع زي ما كان وقتها، واللي اتضاف بعدها هيفضل موجود.`))) return
+  const restore = async (b: ReturnType<typeof parseBackup>, when: string) => {
+    if (!b) return
+    if (!(await ask(`نرجّع ${b.count} سجل من النسخة${when}؟ اللي في النسخة هيرجع زي ما كان وقتها، واللي اتضاف بعدها هيفضل موجود.`))) return
     setRestoring(true)
     const err = await restoreBackup(b.data)
     setRestoring(false)
     toast(err ? { title: 'النسخة مرجعتش كلها', body: err, tone: 'warn' } : { title: 'النسخة رجعت', tone: 'ok' })
+  }
+  const restoreFile = async (f: File) => {
+    const b = parseBackup(await f.text())
+    if (!b) return toast({ title: 'الملف ده مش نسخة احتياطية من مدار', tone: 'warn' })
+    await restore(b, b.at ? ` بتاعة ${fmtDay(b.at)}` : '')
+  }
+  const restoreServer = async (x: ServerBackup) => {
+    const b = await readServerBackup(x.id)
+    if (!b) return toast({ title: 'مقدرناش نفتح النسخة دي', body: 'اتأكد من النت وجرب تاني', tone: 'warn' })
+    await restore(b, ` بتاعة ${fmtDay(x.at)} الساعة ${fmtTime(x.at)}`)
   }
 
   return (
@@ -192,11 +201,12 @@ export function Settings() {
         <div className="row wrap">
           <button className="btn" onClick={downloadBackup}><Icon name="download" size={18} />{' نزّل نسخة احتياطية'}</button>
           <label className="btn" style={{ cursor: 'pointer' }}><Icon name="upload" size={18} /> {restoring ? 'بنرجّعها…' : 'رجّع نسخة'}
-            <input type="file" accept="application/json,.json" hidden disabled={restoring} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) restore(f) }} />
+            <input type="file" accept="application/json,.json" hidden disabled={restoring} onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) restoreFile(f) }} />
           </label>
           {!syncOn() && <button className="btn" onClick={async () => (await ask('نرجّع بيانات التجربة؟ أي تعديل هيتمسح.')) && (resetToSample(), toast({ title: 'رجعت بيانات التجربة', tone: 'ok' }))}><Icon name="refresh" size={18} />{' رجّع بيانات التجربة'}</button>}
           <button className="btn danger" onClick={eraseAll}><Icon name="trash" size={18} />{' ابدأ من الصفر'}</button>
         </div>
+        <ServerBackups busy={restoring} onRestore={restoreServer} />
         <DeletedCompanies />
       </div>}
 
@@ -217,6 +227,33 @@ export function Settings() {
 }
 
 /** Removed companies stay on the server and can come back with everything in them */
+/** The copies the server makes every night */
+function ServerBackups({ busy, onRestore }: { busy: boolean; onRestore: (b: ServerBackup) => Promise<unknown> }) {
+  const status = useSync((s) => s.status)
+  const [list, setList] = useState<ServerBackup[] | null>(null)
+  useEffect(() => { if (status === 'synced' && !busy) serverBackups().then(setList) }, [status, busy])
+  if (!list) return null
+  const late = !list.length || Date.now() - new Date(list[0].at).getTime() > 2 * 864e5
+  return (
+    <>
+      <p style={{ margin: 0, fontSize: 14, color: late ? 'var(--amber)' : undefined }}>
+        {late ? 'النسخة التلقائية متعملتش بقالها أكتر من يومين. نزّل نسخة بنفسك لحد ما تتحل.' : `مدار بياخد نسخة لوحده كل ليلة. آخر نسخة: ${fmtDay(list[0].at)} الساعة ${fmtTime(list[0].at)}.`}
+      </p>
+      {!!list.length && <details>
+        <summary style={{ cursor: 'pointer' }}>النسخ التلقائية ({list.length})</summary>
+        <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+          {list.map((b) => (
+            <div key={b.id} className="row">
+              <span style={{ flex: 1 }}>{fmtDay(b.at)} <span className="muted" style={{ fontSize: 12 }}>{fmtTime(b.at)} · {b.count} سجل</span></span>
+              <button className="btn sm" disabled={busy} onClick={() => onRestore(b)}>رجّعها</button>
+            </div>
+          ))}
+        </div>
+      </details>}
+    </>
+  )
+}
+
 function DeletedCompanies() {
   const toast = useUI((s) => s.toast)
   const status = useSync((s) => s.status)
