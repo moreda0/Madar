@@ -1,6 +1,7 @@
 export type ID = string
 
-export type Role = 'admin' | 'manager' | 'employee'
+/** viewer: sees the whole company, and changes only their own work, like an employee */
+export type Role = 'admin' | 'manager' | 'viewer' | 'employee'
 export type UnitType = 'division' | 'department' | 'team'
 export type TaskStatus = 'todo' | 'doing' | 'review' | 'done'
 export type Priority = 'low' | 'medium' | 'high' | 'urgent'

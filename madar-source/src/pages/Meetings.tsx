@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
-import { assignableUsers, roleIn, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
+import { assignableUsers, roleIn, seesAll, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
 import { DRAFT_KEY, processMeeting, transcribeMeeting, type MeetingDraft } from '../lib/sync'
 import { MeetingRecorder } from '../lib/audio'
 import { kvDel, kvGet, kvSet } from '../lib/storage'
@@ -26,7 +26,7 @@ function useVisibleMeetings(): Meeting[] {
     .filter((m) => {
       const role = roleIn(memberships, me, m.companyId)
       if (!role) return false
-      return role === 'admin' || m.createdBy === me || m.attendeeIds.includes(me) || tasks.some((t) => t.meetingId === m.id && t.assigneeId === me)
+      return seesAll(role) || m.createdBy === me || m.attendeeIds.includes(me) || tasks.some((t) => t.meetingId === m.id && t.assigneeId === me)
     })
     .sort((a, b) => +new Date(b.at) - +new Date(a.at))
 }

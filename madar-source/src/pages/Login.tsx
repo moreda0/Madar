@@ -17,7 +17,7 @@ export function Login() {
   const describe = (uid: string) => {
     const ms = memberships.filter((m) => m.userId === uid)
     if (!ms.length) return 'لسه مش في أي شركة'
-    const top = ms.some((m) => m.role === 'admin') ? 'admin' : ms.some((m) => m.role === 'manager') ? 'manager' : 'employee'
+    const top = ms.some((m) => m.role === 'admin') ? 'admin' : ms.some((m) => m.role === 'manager') ? 'manager' : ms.some((m) => m.role === 'viewer') ? 'viewer' : 'employee'
     return `${ROLE_LABEL[top]} · ${ms.map((m) => companies.find((c) => c.id === m.companyId)?.short).filter(Boolean).join('، ')}`
   }
 

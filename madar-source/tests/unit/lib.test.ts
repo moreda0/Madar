@@ -7,7 +7,7 @@ import { isEarlyLeave, isForgotten, isLate, isOpenShift, shiftOf } from '../../s
 import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '../../src/lib/performance'
 import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
 import { g, setReader, toMasculine } from '../../src/lib/words'
-import { leadsOf, teamOf } from '../../src/lib/access'
+import { canSeeTask, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { emptyData, useStore } from '../../src/lib/store'
@@ -49,6 +49,17 @@ const memberships: Membership[] = [
   { userId: 'emp', companyId: 'c', role: 'employee', unitId: 'u2' }, { userId: 'other', companyId: 'c', role: 'employee', unitId: 'u3' },
 ]
 describe('who leads whom', () => {
+  it('viewer sees everyone, leads nobody, and works only on their own tasks', () => {
+    const ms: Membership[] = [...memberships, { userId: 'eye', companyId: 'c', role: 'viewer' }]
+    const s = { units, memberships: ms }
+    const task = (assigneeId: string) => ({ id: 't', companyId: 'c', creatorId: 'mgr', assigneeId }) as Task
+    expect(teamOf(s, 'eye', 'c')).toEqual([])
+    expect(watchedBy(s, 'eye', 'c')).toHaveLength(memberships.filter((m) => m.companyId === 'c').length)
+    expect(canSeeTask(s, 'eye', task('emp'))).toBe(true)
+    expect(canWorkOn(s, 'eye', task('emp'))).toBe(false)
+    expect(canWorkOn(s, 'eye', task('eye'))).toBe(true)
+    expect(canWorkOn(s, 'emp', task('emp'))).toBe(true)
+  })
   it('manager sees only the units below', () => expect(teamOf({ units, memberships }, 'mgr', 'c').map((m) => m.userId)).toEqual(['emp']))
   it('nearest manager answers', () => expect(leadsOf({ units, memberships }, 'emp', 'c')).toEqual(['mgr']))
   it('admins when there is no manager', () => { expect(leadsOf({ units, memberships }, 'other', 'c')).toEqual(['boss']); expect(leadsOf({ units, memberships }, 'mgr', 'c')).toEqual(['boss']) })

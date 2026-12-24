@@ -2,7 +2,7 @@ import { useMemo } from 'react'
 import { Link } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { isOpenShift } from '../lib/shift'
-import { teamOf, useMe, useMyCompanies, useVisibleTasks } from '../lib/access'
+import { useMe, useMyCompanies, useVisibleTasks, watchedBy } from '../lib/access'
 import { endOfDay, fmtDay, fmtTime, greeting, hexA, isToday, PRIORITY_WEIGHT, startOfDay } from '../lib/utils'
 import type { Task } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
@@ -97,7 +97,7 @@ export function Today() {
             const open = ct.filter((t) => t.status !== 'done')
             const late = open.filter((t) => t.dueAt && new Date(t.dueAt) < now)
             const review = ct.filter((t) => t.status === 'review')
-            const team = new Set(teamOf({ units, memberships }, me.id, c.id).map((m) => m.userId))
+            const team = new Set(watchedBy({ units, memberships }, me.id, c.id).map((m) => m.userId))
             const members = team.size
             const present = new Set(attendance.filter((a) => a.companyId === c.id && team.has(a.userId) && (isToday(a.checkInAt) || isOpenShift(a))).map((a) => a.userId)).size
             const doneWeek = ct.filter((t) => t.completedAt && Date.now() - new Date(t.completedAt).getTime() < 7 * 864e5).length

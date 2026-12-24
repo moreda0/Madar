@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import QRCode from 'qrcode'
 import { ask, useStore, useUI } from '../lib/store'
-import { roleIn, teamOf, useMyCompanies, useUserMap } from '../lib/access'
+import { roleIn, seesAll, useMyCompanies, useUserMap, watchedBy } from '../lib/access'
 import { checkCode, qrPayload, qrReader, shortCode } from '../lib/qr'
 import { isForgotten, isOpenShift, OPEN_SHIFT_HOURS, shiftOf } from '../lib/shift'
 import { companyQr } from '../lib/sync'
@@ -121,7 +121,7 @@ export function Attendance() {
     return true
   }
 
-  const team = teamOf({ units, memberships }, me, company.id)
+  const team = watchedBy({ units, memberships }, me, company.id)
   const workedMins = open ? minutesBetween(open.checkInAt, new Date()) : 0
   const plannedTasks = open ? tasks.filter((t) => open.plannedTaskIds.includes(t.id)) : []
 
@@ -222,7 +222,7 @@ export function Attendance() {
 
       {role && role !== 'employee' && (
         <div className="card">
-          <div className="card-head"><h3>{role === 'admin' ? 'الفريق' : 'فريقي'} النهارده · {company.short}</h3></div>
+          <div className="card-head"><h3>{seesAll(role) ? 'الفريق' : 'فريقي'} النهارده · {company.short}</h3></div>
           {!team.length && <span className="muted" style={{ fontSize: 14 }}>{g('لسه مفيش حد تابع ليكي هنا.')}</span>}
           <div className="tbl-wrap">
             <table className="tbl">
@@ -244,7 +244,7 @@ export function Attendance() {
                       <td className="num">{last?.checkOutAt ? fmtTime(last.checkOutAt) : '—'}</td>
                       <td>{r ? METHOD_LABEL[r.method] : '—'}</td>
                       <td className="num">{r ? `${done}/${r.plannedTaskIds.length}` : '—'}</td>
-                      <td>{missed && <button className="btn ghost sm" onClick={() => setFixing(missed)}>من غير انصراف يوم {fmtShortDate(missed.checkInAt)}</button>}</td>
+                      <td>{missed && role !== 'viewer' && <button className="btn ghost sm" onClick={() => setFixing(missed)}>من غير انصراف يوم {fmtShortDate(missed.checkInAt)}</button>}</td>
                     </tr>
                   )
                 })}

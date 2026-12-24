@@ -110,6 +110,20 @@ language sql stable security definer set search_path = public as $$
     and (data ->> 'companyId' = any (private.my_admin_companies()) or data ->> 'unitId' = any (private.my_units()))
 $$;
 
+-- companies I see all of: the ones I run, and the ones I only watch (role "viewer")
+create or replace function private.my_seen_companies() returns text[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg(data ->> 'companyId'), '{}') from records
+  where kind = 'memberships' and not deleted and data ->> 'userId' = private.me() and data ->> 'role' in ('admin', 'viewer')
+$$;
+
+-- "company:person" for everyone whose records I may read. my_people() decides what I may change, so a viewer is not in it
+create or replace function private.my_seen_people() returns text[]
+language sql stable security definer set search_path = public as $$
+  select private.my_people() || coalesce(array_agg((data ->> 'companyId') || ':' || (data ->> 'userId')), '{}') from records
+  where kind = 'memberships' and not deleted and data ->> 'userId' <> private.me() and data ->> 'companyId' = any (private.my_seen_companies())
+$$;
+
 create or replace function private.my_coworkers() returns text[]
 language sql stable security definer set search_path = public as $$
   select coalesce(array_agg(distinct data ->> 'userId'), '{}') from records
@@ -145,20 +159,20 @@ create policy records_read on public.records for select to authenticated using (
       when 'units' then data ->> 'companyId' = any ((select private.my_companies())::text[])
       when 'memberships' then data ->> 'companyId' = any ((select private.my_companies())::text[])
       when 'kpis' then data ->> 'companyId' = any ((select private.my_companies())::text[])
-      when 'tasks' then data ->> 'companyId' = any ((select private.my_admin_companies())::text[])
+      when 'tasks' then data ->> 'companyId' = any ((select private.my_seen_companies())::text[])
         or (data ->> 'companyId' = any ((select private.my_companies())::text[]) and (
           data ->> 'assigneeId' = (select private.me()) or data ->> 'creatorId' = (select private.me())
           or data ->> 'unitId' = any ((select private.my_units())::text[])
-          or (data ->> 'companyId') || ':' || (data ->> 'assigneeId') = any ((select private.my_people())::text[])))
-      when 'attendance' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_people())::text[])
-      when 'ratings' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_people())::text[])
-      when 'reviews' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_people())::text[])
+          or (data ->> 'companyId') || ':' || (data ->> 'assigneeId') = any ((select private.my_seen_people())::text[])))
+      when 'attendance' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
+      when 'ratings' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
+      when 'reviews' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
       when 'promotions' then (data ->> 'userId' = (select private.me()) and data ->> 'status' = 'approved')
-        or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_people())::text[])
+        or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
       when 'leaves' then case when data ? 'userId'
-        then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_people())::text[])
+        then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
         else not data ? 'companyId' or data ->> 'companyId' = any ((select private.my_companies())::text[]) end
-      when 'meetings' then data ->> 'companyId' = any ((select private.my_admin_companies())::text[])
+      when 'meetings' then data ->> 'companyId' = any ((select private.my_seen_companies())::text[])
         or (data ->> 'companyId' = any ((select private.my_companies())::text[]) and (
           data ->> 'createdBy' = (select private.me()) or data -> 'attendeeIds' ? (select private.me()) or id = any ((select private.my_meetings())::text[])))
       else false end
@@ -763,7 +777,7 @@ grant select on public.records to authenticated;
 grant usage on schema public to anon, authenticated;
 grant usage on schema private to authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
-grant execute on function private.me(), private.my_companies(), private.my_admin_companies(), private.my_units(), private.my_people(), private.my_coworkers(), private.my_meetings() to authenticated;
+grant execute on function private.me(), private.my_companies(), private.my_admin_companies(), private.my_units(), private.my_people(), private.my_seen_companies(), private.my_seen_people(), private.my_coworkers(), private.my_meetings() to authenticated;
 grant execute on function private.apply_records(jsonb, boolean) to authenticated;
 revoke all on function public.my_email(), public.is_member(), public.is_owner(), public.claim_workspace(text), public.push_records(jsonb, boolean), public.merge_record(text, text, jsonb, jsonb),
   public.team_access(), public.admin_companies(), public.new_invite(text), public.access_stamp(), public.company_qr(text, boolean), public.verify_qr(text, text), public.deleted_companies(), public.restore_company(text), public.records_stamp()

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ask, useStore, useUI } from '../lib/store'
-import { roleIn, teamOf, useMyCompanies, useUserMap } from '../lib/access'
+import { roleIn, seesAll, useMyCompanies, useUserMap, watchedBy } from '../lib/access'
 import type { Company, ID, Kpi, KpiPeriod, Membership, RatingCriterion, ReviewGrade, ReviewRecommendation, Role } from '../lib/types'
 import {
   CRITERIA,
@@ -39,7 +39,7 @@ function useLeadScope(companyId?: ID) {
   const memberships = useStore((s) => s.memberships)
   return useMemo(() => {
     if (!companyId) return { role: null as Role | null, team: [] as Membership[] }
-    return { role: roleIn(memberships, me, companyId), team: teamOf({ units, memberships }, me, companyId) }
+    return { role: roleIn(memberships, me, companyId), team: watchedBy({ units, memberships }, me, companyId) }
   }, [companyId, me, units, memberships])
 }
 
@@ -55,7 +55,7 @@ export function Performance() {
   const pendingPromos = useStore((s) => s.promotions.filter((p) => p.companyId === company?.id && p.status === 'proposed').length)
 
   if (!company) return <div className="card"><Empty icon="chart" title={g('ضيفي شركة الأول من الهيكل التنظيمي')} /></div>
-  const lead = role === 'admin' || role === 'manager'
+  const lead = seesAll(role) || role === 'manager'
 
   return (
     <div className="stack" style={{ gap: 18 }}>
@@ -79,7 +79,7 @@ export function Performance() {
       </div>
 
       {tab === 'me' && <PersonPanel company={company} userId={me} self />}
-      {tab === 'team' && lead && <TeamPanel company={company} team={team} />}
+      {tab === 'team' && lead && <TeamPanel company={company} team={team} readOnly={role === 'viewer'} />}
       {tab === 'kpis' && <KpiPanel company={company} role={role} />}
       {tab === 'promotions' && lead && <PromotionsPanel company={company} isAdmin={role === 'admin'} />}
     </div>
@@ -252,7 +252,7 @@ function HistoryChart({ points }: { points: { k: string; s: number | null }[] })
 
 /* ---------- team (managers) ---------- */
 
-function TeamPanel({ company, team }: { company: Company; team: Membership[] }) {
+function TeamPanel({ company, team, readOnly }: { company: Company; team: Membership[]; readOnly: boolean }) {
   const tasks = useStore((s) => s.tasks)
   const attendance = useStore((s) => s.attendance)
   const companies = useStore((s) => s.companies)
@@ -315,11 +315,11 @@ function TeamPanel({ company, team }: { company: Company; team: Membership[] }) 
                     <td className="num">{kpi === null ? '—' : `${kpi}%`}</td>
                     <td>{rated ? <span className="pill" style={{ background: 'rgba(21,128,61,.10)', color: 'var(--green-2)' }}><Icon name="check" size={12} /> اتقيّم</span> : <span className="pill" style={{ background: 'rgba(180,83,9,.10)', color: 'var(--amber)' }}>لسه</span>}</td>
                     <td>
-                      <div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
+                      {!readOnly && <div className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
                         <button className="btn sm" onClick={() => setModal({ kind: 'rate', userId: m.userId })}><Icon name="star" size={15} /> {rated ? g('عدّلي') : g('قيّمي')}</button>
                         <button className="btn ghost icon sm" title="التقييم السنوي" aria-label={`التقييم السنوي لـ ${u?.name}`} onClick={() => setModal({ kind: 'review', userId: m.userId })} style={reviewed ? { color: 'var(--green-2)' } : undefined}><Icon name="review" size={17} /></button>
                         <button className="btn ghost icon sm" title="اقتراح ترقية" aria-label={`اقتراح ترقية لـ ${u?.name}`} onClick={() => setModal({ kind: 'promote', userId: m.userId })}><Icon name="trophy" size={17} /></button>
-                      </div>
+                      </div>}
                     </td>
                   </tr>
                 )

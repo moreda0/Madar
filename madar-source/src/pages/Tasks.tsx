@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
-import { useCompanyMap, useUserMap, useVisibleTasks } from '../lib/access'
+import { canWorkOn, useCompanyMap, useUserMap, useVisibleTasks } from '../lib/access'
 import type { Priority, Task, TaskStatus } from '../lib/types'
 import { dueLabel, fmtDay, fmtMonth, hexA, PRIORITY_COLOR, PRIORITY_LABEL, PRIORITY_WEIGHT, sameDay, STATUS_LABEL, STATUS_ORDER, ink } from '../lib/utils'
 import { TaskRow } from '../components/TaskRow'
@@ -86,6 +86,9 @@ function ListView({ tasks, showDone, setShowDone }: { tasks: Task[]; showDone: b
 function KanbanView({ tasks }: { tasks: Task[] }) {
   const me = useStore((s) => s.currentUserId)!
   const updateTask = useStore((s) => s.updateTask)
+  const units = useStore((s) => s.units)
+  const memberships = useStore((s) => s.memberships)
+  const canWork = (t?: Task) => !!t && canWorkOn({ units, memberships }, me, t)
   const openTask = useUI((s) => s.openTask)
   const openNewTask = useUI((s) => s.openNewTask)
   const companies = useCompanyMap()
@@ -107,7 +110,7 @@ function KanbanView({ tasks }: { tasks: Task[] }) {
             onDrop={(e) => {
               e.preventDefault()
               const id = e.dataTransfer.getData('text/plain') || dragId
-              if (id) updateTask(id, { status: st }, me)
+              if (id && canWork(tasks.find((t) => t.id === id))) updateTask(id, { status: st }, me)
               setDragId(null)
               setOver(null)
             }}
@@ -127,7 +130,7 @@ function KanbanView({ tasks }: { tasks: Task[] }) {
                 <button
                   key={t.id}
                   className={`kcard ${dragId === t.id ? 'dragging' : ''}`}
-                  draggable
+                  draggable={canWork(t)}
                   onDragStart={(e) => { e.dataTransfer.setData('text/plain', t.id); e.dataTransfer.effectAllowed = 'move'; setDragId(t.id) }}
                   onDragEnd={() => { setDragId(null); setOver(null) }}
                   onClick={() => openTask(t.id)}

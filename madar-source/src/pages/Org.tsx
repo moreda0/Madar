@@ -279,7 +279,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
         </table>
       </div>
       <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>
-        مدير عام: بيشوف ويعدل كل حاجة في الشركة · مدير: بيشوف مهام وحدته واللي تحتها · موظف: بيشوف مهامه بس
+        مدير عام: بيشوف ويعدل كل حاجة في الشركة · مدير: بيشوف مهام وحدته واللي تحتها · مشاهد: بيشوف كل حاجة في الشركة، ويعدّل شغله هو بس · موظف: بيشوف مهامه بس
       </div>
       <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
         <Icon name="whatsapp" size={12} />{g(' الزرار الأخضر جنب أي حد ليه رقم بيبعتله مهامه المفتوحة واتساب من رقمك انتي.')}

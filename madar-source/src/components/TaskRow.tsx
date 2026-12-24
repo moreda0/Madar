@@ -1,6 +1,6 @@
 import type { Task } from '../lib/types'
 import { useStore, useUI } from '../lib/store'
-import { useCompanyMap, useUserMap } from '../lib/access'
+import { canWorkOn, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, PRIORITY_COLOR, PRIORITY_LABEL } from '../lib/utils'
 import { Avatar } from './ui'
 import { Icon } from './Icon'
@@ -9,6 +9,7 @@ export function TaskRow({ task, showCompany = true }: { task: Task; showCompany?
   const companies = useCompanyMap()
   const users = useUserMap()
   const me = useStore((s) => s.currentUserId)!
+  const canWork = useStore((s) => canWorkOn(s, me, task))
   const updateTask = useStore((s) => s.updateTask)
   const openTask = useUI((s) => s.openTask)
   const company = companies[task.companyId]
@@ -24,6 +25,7 @@ export function TaskRow({ task, showCompany = true }: { task: Task; showCompany?
         className={`check ${done ? 'on' : ''}`}
         aria-label={done ? 'رجّعها مفتوحة' : 'خلّصها'}
         aria-pressed={done}
+        disabled={!canWork}
         onClick={(e) => {
           e.stopPropagation()
           updateTask(task.id, { status: done ? 'todo' : 'done' }, me)

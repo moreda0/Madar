@@ -22,6 +22,9 @@ export function roleIn(memberships: Membership[], userId: ID, companyId: ID): Ro
   return memberships.find((m) => m.userId === userId && m.companyId === companyId)?.role ?? null
 }
 
+/** Sees everything in the company. Only an admin may change it too */
+export const seesAll = (role?: Role | null) => role === 'admin' || role === 'viewer'
+
 /** Units a user is responsible for in a company (managed units + their own unit for managers) */
 export function managedUnits(units: OrgUnit[], memberships: Membership[], userId: ID, companyId: ID): Set<ID> {
   const out = new Set<ID>()
@@ -38,7 +41,7 @@ export function canSeeTask(
 ): boolean {
   const role = roleIn(s.memberships, userId, t.companyId)
   if (!role) return false
-  if (role === 'admin') return true
+  if (seesAll(role)) return true
   if (t.assigneeId === userId || t.creatorId === userId) return true
   if (role === 'manager') {
     const mine = managedUnits(s.units, s.memberships, userId, t.companyId)
@@ -57,6 +60,11 @@ export function canEditTask(s: { units: OrgUnit[]; memberships: Membership[] }, 
   return role === 'manager' && t.assigneeId !== userId && canSeeTask(s, userId, t)
 }
 
+/** May move a task, tick its steps and comment: whoever may edit it, and the person doing it */
+export function canWorkOn(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, t: Task): boolean {
+  return canEditTask(s, userId, t) || (t.assigneeId === userId && !!roleIn(s.memberships, userId, t.companyId))
+}
+
 /** Everyone this person leads in a company, never themselves: all of it for an admin, their units for a manager */
 export function teamOf(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, companyId: ID): Membership[] {
   const role = roleIn(s.memberships, userId, companyId)
@@ -65,6 +73,11 @@ export function teamOf(s: { units: OrgUnit[]; memberships: Membership[] }, userI
   if (role !== 'manager') return []
   const mine = managedUnits(s.units, s.memberships, userId, companyId)
   return others.filter((m) => m.unitId && mine.has(m.unitId))
+}
+
+/** Everyone whose attendance, leaves and scores this person sees: the people they lead, or all of the company for a viewer */
+export function watchedBy(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, companyId: ID): Membership[] {
+  return roleIn(s.memberships, userId, companyId) === 'viewer' ? s.memberships.filter((m) => m.companyId === companyId && m.userId !== userId) : teamOf(s, userId, companyId)
 }
 
 /** Who answers for a person: the nearest managers up the tree, or the company's admins when there are none */

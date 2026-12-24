@@ -1,5 +1,5 @@
 import type { AttendanceRecord, Company, ID, Membership, MonthlyRating, OrgUnit, Priority, Task, TaskStatus, User } from './types'
-import { canSeeTask } from './access'
+import { canSeeTask, canWorkOn } from './access'
 import { monthKey, monthScore } from './performance'
 import { fmtTime, isToday, PRIORITY_LABEL, PRIORITY_WEIGHT, STATUS_LABEL } from './utils'
 import { g } from './words'
@@ -244,13 +244,13 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
   const doneM = t.match(/^(خلصت|خلصنا|خلصي|خلص|قفلت|قفلي|اقفلي|علمي|خلاص خلصت|تم)( علي)?( مهمه| المهمه)? (.+)/)
   if (doneM) {
     const words = doneM[4].split(/\s+/)
-    const task = matchTask(words, open)
+    const task = matchTask(words, open.filter((x) => canWorkOn(d, d.me, x)))
     if (!task) return { text: g`مش لاقية مهمة مفتوحة اسمها "${doneM[4]}". جربي كلمة من اسمها.`, taskIds: mine.slice(0, 5).map((x) => x.id) }
     return { text: `قصدك "${task.title}"؟ أعلّمها خلصت؟`, taskIds: [task.id], actions: [{ type: 'set_status', taskId: task.id, status: 'done' }] }
   }
   const startM = t.match(/^(ابدئي|ابتدي|بدات|ابدا|شغاله علي|بشتغل علي) (في |علي )?(مهمه )?(.+)/)
   if (startM) {
-    const task = matchTask(startM[4].split(/\s+/), open)
+    const task = matchTask(startM[4].split(/\s+/), open.filter((x) => canWorkOn(d, d.me, x)))
     if (task) return { text: g`"${task.title}" أخليها شغالة عليها دلوقتي؟`, taskIds: [task.id], actions: [{ type: 'set_status', taskId: task.id, status: 'doing' }] }
   }
 

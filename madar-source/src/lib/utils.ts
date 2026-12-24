@@ -120,6 +120,7 @@ export const PRIORITY_WEIGHT: Record<Priority, number> = { urgent: 0, high: 1, m
 export const ROLE_LABEL: Record<Role, string> = {
   admin: 'مدير عام',
   manager: 'مدير',
+  viewer: 'مشاهد',
   employee: 'موظف',
 }
 /** 0 = Sunday */

@@ -207,6 +207,25 @@ select t.push('tasks', 't4', t.get('tasks', 't4'), null, true) \g /dev/null
 select t.as('emp'), t.ok('stale edit', true);
 select t.as('owner'), t.ok('stays deleted', t.push('tasks', 't4', '{"id":"t4","companyId":"c1","title":"D","creatorId":"u1","status":"todo"}') = 'deleted');
 
+-- a viewer reads the whole company and changes only their own work
+select t.as('owner'), t.ok('make a viewer', t.edit('memberships', 'u5:c1', '{"role":"viewer"}') = 'ok');
+select t.ok('things to read', t.push('leaves', 'lv', '{"id":"lv","companyId":"c1","userId":"u4","source":"madar","status":"pending","type":"x","from":"2030-01-01T00:00:00Z","to":"2030-01-02T00:00:00Z"}') = 'ok'
+  and t.push('kpis', 'kv', '{"id":"kv","companyId":"c1","current":1,"target":2}') = 'ok');
+create temp table seen as select kind, id, data from records where kind <> 'notifications' and data ->> 'companyId' = 'c1' and kind <> 'promotions' and not deleted;
+grant select on seen to authenticated;
+select t.as('peer'), t.ok('viewer sees all of the company', not exists (select kind, id from seen except select kind, id from records)), t.ok('something of each', (select count(distinct kind) from seen) >= 7);
+select t.ok('viewer sees no other company', not exists (select 1 from records where data ->> 'companyId' = 'c2') and t.sees('companies') = 'c1');
+select t.ok('viewer changes nothing: ' || kind, t.edit(kind, id, '{"title":"hacked","name":"hacked","role":"admin","status":"approved"}') <> 'ok') from seen where data ->> 'assigneeId' is distinct from 'u5' and data ->> 'creatorId' is distinct from 'u5' and kind <> 'attendance';
+select t.ok('viewer removes nothing: ' || kind, t.push(kind, id, data, data, true) <> 'ok') from seen where data ->> 'creatorId' is distinct from 'u5' and data ->> 'createdBy' is distinct from 'u5';
+select t.ok('viewer: company', t.edit('companies', 'c1', '{"name":"hacked"}') <> 'ok' and t.push('companies', 'c1', t.get('companies', 'c1'), null, true) <> 'ok');
+select t.ok('viewer: no role for themselves', t.edit('memberships', 'u5:c1', '{"role":"admin"}') <> 'ok');
+select t.ok('viewer: gives nobody work', t.push('tasks', 'tv1', '{"id":"tv1","companyId":"c1","title":"x","creatorId":"u5","assigneeId":"u4","status":"todo"}') <> 'ok');
+select t.ok('viewer: rates nobody', t.push('ratings', 'rv', '{"id":"rv","companyId":"c1","userId":"u4","raterId":"u5"}') <> 'ok');
+select t.ok('viewer: own task', t.push('tasks', 'tv2', '{"id":"tv2","companyId":"c1","title":"x","creatorId":"u5","assigneeId":"u5","status":"todo"}') = 'ok');
+select t.ok('viewer: no invite codes', (select count(*) from team_access()) = 0 and cardinality(admin_companies()) = 0);
+select t.as('owner'), t.push('tasks', 'tv3', '{"id":"tv3","companyId":"c1","title":"x","creatorId":"u1","assigneeId":"u5","status":"todo","comments":[]}') \g /dev/null
+select t.as('peer'), t.ok('viewer: works on what they are given', t.edit('tasks', 'tv3', '{"status":"done"}') = 'ok'), t.ok('but not its title', t.edit('tasks', 'tv3', '{"title":"y"}') <> 'ok');
+
 reset role;
 select private.daily() \g /dev/null
 -- old open rules are gone, and anon has nothing

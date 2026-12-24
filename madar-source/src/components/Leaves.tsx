@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ask, useStore, useUI } from '../lib/store'
-import { roleIn, teamOf, useUserMap } from '../lib/access'
+import { roleIn, useUserMap, watchedBy } from '../lib/access'
 import type { Company, Leave } from '../lib/types'
 import { fmtShortDate } from '../lib/utils'
 import { Avatar, Overlay } from './ui'
@@ -26,7 +26,8 @@ export function LeavesCard({ company }: { company: Company }) {
   const removeLeave = useStore((s) => s.removeLeave)
   const users = useUserMap()
   const [asking, setAsking] = useState(false)
-  const team = new Set(teamOf({ units, memberships }, me, company.id).map((m) => m.userId))
+  const readOnly = roleIn(memberships, me, company.id) === 'viewer'
+  const team = new Set(watchedBy({ units, memberships }, me, company.id).map((m) => m.userId))
   const here = leaves.filter((l) => l.companyId === company.id && l.userId)
   const waiting = here.filter((l) => l.status === 'pending' && team.has(l.userId!)).sort((a, b) => a.from.localeCompare(b.from))
   const now = new Date().toISOString()
@@ -41,7 +42,7 @@ export function LeavesCard({ company }: { company: Company }) {
         <button className="btn sm" onClick={() => setAsking(true)}><Icon name="plus" size={16} />{g(' اطلبي إجازة')}</button>
       </div>
 
-      {waiting.length > 0 && <div className="soft" style={{ fontSize: 13, fontWeight: 600 }}>مستنية ردك</div>}
+      {waiting.length > 0 && <div className="soft" style={{ fontSize: 13, fontWeight: 600 }}>{readOnly ? 'مستنية رد المدير' : 'مستنية ردك'}</div>}
       {waiting.map((l) => (
         <div key={l.id} className="row wrap" style={{ gap: 10 }}>
           <Avatar user={users[l.userId!]} size="sm" />
@@ -49,8 +50,8 @@ export function LeavesCard({ company }: { company: Company }) {
             <div style={{ fontWeight: 600 }}>{users[l.userId!]?.name}</div>
             <div className="soft" style={{ fontSize: 13 }}>{l.type} · {range(l)}{l.note ? ` · ${l.note}` : ''}</div>
           </div>
-          <button className="btn primary sm" onClick={() => decide(l.id, true, me)}>موافقة</button>
-          <button className="btn ghost sm" onClick={() => decide(l.id, false, me)}>رفض</button>
+          {!readOnly && <><button className="btn primary sm" onClick={() => decide(l.id, true, me)}>موافقة</button>
+          <button className="btn ghost sm" onClick={() => decide(l.id, false, me)}>رفض</button></>}
         </div>
       ))}
 

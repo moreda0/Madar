@@ -70,7 +70,7 @@ export function Layout() {
   const saveFailed = useStorageProblem((s) => s.failed)
   const moreLinks = NAV.filter((n) => !TABS.includes(n.to))
   const myRoles = memberships.filter((m) => m.userId === me?.id)
-  const topRole = myRoles.some((m) => m.role === 'admin') ? 'admin' : myRoles.some((m) => m.role === 'manager') ? 'manager' : 'employee'
+  const topRole = myRoles.some((m) => m.role === 'admin') ? 'admin' : myRoles.some((m) => m.role === 'manager') ? 'manager' : myRoles.some((m) => m.role === 'viewer') ? 'viewer' : 'employee'
 
   return (
     <div className="app">

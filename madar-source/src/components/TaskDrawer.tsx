@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
-import { canEditTask, canSeeTask, roleIn, useCompanyMap, useUserMap } from '../lib/access'
+import { canEditTask, canSeeTask, canWorkOn, roleIn, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { TaskEditor } from './TaskForm'
@@ -33,6 +33,7 @@ export function TaskDrawer() {
 
   const role = roleIn(memberships, me, task.companyId)
   const canEdit = canEditTask({ units, memberships }, me, task)
+  const canWork = canWorkOn({ units, memberships }, me, task)
   const canDelete = role === 'admin' || task.creatorId === me
   const canRate = task.assigneeId !== me && (role === 'admin' || role === 'manager' || task.creatorId === me)
   const unit = units.find((u) => u.id === task.unitId)
@@ -82,7 +83,7 @@ export function TaskDrawer() {
 
         <div className="seg" role="group" aria-label="الحالة" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
           {STATUS_ORDER.map((s) => (
-            <button key={s} className={task.status === s ? 'on' : ''} aria-pressed={task.status === s} onClick={() => updateTask(task.id, { status: s }, me)}>
+            <button key={s} className={task.status === s ? 'on' : ''} aria-pressed={task.status === s} disabled={!canWork} onClick={() => updateTask(task.id, { status: s }, me)}>
               {s === 'done' && <Icon name="check" size={14} />}
               {STATUS_LABEL[s]}
             </button>
@@ -142,6 +143,7 @@ export function TaskDrawer() {
                   className={`check ${s.done ? 'on' : ''}`}
                   aria-label={s.title}
                   aria-pressed={s.done}
+                  disabled={!canWork}
                   onClick={() => updateTask(task.id, { subtasks: task.subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)) }, me)}
                 >
                   {s.done && <Icon name="check" size={15} stroke={2.6} />}
@@ -154,7 +156,7 @@ export function TaskDrawer() {
                 )}
               </div>
             ))}
-            <form
+            {canWork && <form
               className="row"
               onSubmit={(e) => {
                 e.preventDefault()
@@ -165,7 +167,7 @@ export function TaskDrawer() {
             >
               <input className="input" value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder="خطوة جديدة" aria-label="خطوة جديدة" />
               <button className="btn icon" aria-label={g('ضيفي')}><Icon name="plus" /></button>
-            </form>
+            </form>}
           </div>
         </section>
 
@@ -184,7 +186,7 @@ export function TaskDrawer() {
               </div>
             </div>
           ))}
-          <form
+          {canWork && <form
             className="row"
             onSubmit={(e) => {
               e.preventDefault()
@@ -195,7 +197,7 @@ export function TaskDrawer() {
           >
             <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder={g('اكتبي تعليق أو تحديث…')} aria-label="تعليق" />
             <button className="btn primary" disabled={!comment.trim()}>{g('ابعتي')}</button>
-          </form>
+          </form>}
         </section>
 
         {canDelete && (
