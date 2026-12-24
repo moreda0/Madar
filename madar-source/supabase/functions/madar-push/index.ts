@@ -3,6 +3,8 @@
 //  POST {"tick":true}   from the records trigger (every new notification) and Cron (every minute):
 //                       creates due/overdue reminders the same way the app does, then pushes every fresh,
 //                       unread notification to the devices of the person it's for.
+//                       It also reminds everyone of their open tasks every 10 minutes (nag), straight to the
+//                       device: nothing is saved, and on the device each one replaces the one before.
 // Tables and the signing key: supabase/push.sql. Safe to call any time: each notification goes to each
 // device once.
 import webpush from 'npm:web-push@3.6.7'
@@ -14,6 +16,51 @@ const db = createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KEY'), {
 const VAPID_PUBLIC = 'BHUzRDOyP0IEV4Pmxk6xKs4U_Ln8BGw2BsXe4ZGvQ6P__T1tPUyfdg1-UITLJNwah0ldTrmfnUbzskVMhJ7zzrM'
 
 type Rec = Record<string, any>
+type NagTask = Rec
+type NagCompany = Rec
+type NagLeave = Rec
+
+// the repeating reminder, copied word for word from src/lib/nag.ts (a test checks)
+// --- nag:start
+export const NAG_MS = 10 * 60e3
+
+/** is it a working hour of a working day there, on the company's own clock */
+export function atWork(c: NagCompany, now: number): boolean {
+  const p = Object.fromEntries(
+    new Intl.DateTimeFormat('en-US', { timeZone: c.tz || 'Africa/Cairo', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+      .formatToParts(new Date(now)).map((x) => [x.type, x.value]),
+  )
+  const mins = (s: string | undefined, d: number) => { const m = /^(\d{1,2}):(\d{2})/.exec(s ?? ''); return m ? +m[1] * 60 + +m[2] : d }
+  const start = mins(c.workStart, 540), end = mins(c.workEnd, 1020), at = +p.hour * 60 + +p.minute
+  const night = end <= start
+  let day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday)
+  if (night && at < end) day = (day + 6) % 7 // after midnight it is still yesterday's shift
+  const days = c.workDays?.length ? c.workDays : [0, 1, 2, 3, 4]
+  return days.includes(day) && (night ? at >= start || at < end : at >= start && at < end)
+}
+
+/** who to remind right now, and of which tasks: the nearest due date first */
+export function nagList(d: { tasks: NagTask[]; companies: NagCompany[]; leaves: NagLeave[] }, now: number): Map<string, NagTask[]> {
+  const open = new Map(d.companies.map((c) => [c.id, atWork(c, now)]))
+  const off = d.leaves.filter((l) => (!l.status || l.status === 'approved') && Date.parse(l.from) <= now && now < Date.parse(l.to))
+  const out = new Map<string, NagTask[]>()
+  for (const t of d.tasks) {
+    if (!t.assigneeId || (t.status !== 'todo' && t.status !== 'doing')) continue
+    if (!open.get(t.companyId) || now - Date.parse(t.createdAt) < NAG_MS) continue
+    if (off.some((l) => (!l.companyId || l.companyId === t.companyId) && (!l.userId || l.userId === t.assigneeId))) continue
+    out.set(t.assigneeId, [...(out.get(t.assigneeId) ?? []), t])
+  }
+  for (const list of out.values()) list.sort((a, b) => (a.dueAt ? Date.parse(a.dueAt) : Infinity) - (b.dueAt ? Date.parse(b.dueAt) : Infinity) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
+  return out
+}
+
+export function nagText(tasks: NagTask[]): { title: string; body: string } {
+  const n = tasks.length
+  if (n === 1) return { title: 'مهمة لسه ما خلصتش', body: tasks[0].title }
+  const count = n === 2 ? 'مهمتين' : n <= 10 ? `${n} مهام` : `${n} مهمة`
+  return { title: `عندك ${count} لسه ما خلصوش`, body: tasks.slice(0, 3).map((t) => t.title).join(' · ') + (n > 3 ? ` · و${n - 3} كمان` : '') }
+}
+// --- nag:end
 
 async function load(kind: string, recentOnly = false) {
   const out: Rec[] = []
@@ -49,7 +96,7 @@ async function vapid() {
 }
 
 async function tick() {
-  const [users, tasks, notifications] = await Promise.all([load('users'), load('tasks'), load('notifications', true)])
+  const [users, tasks, notifications, companies, leaves] = await Promise.all([load('users'), load('tasks'), load('notifications', true), load('companies'), load('leaves')])
   const now = Date.now()
   const have = new Set(notifications.map((n) => n.id))
   const fired: Rec[] = []
@@ -70,7 +117,8 @@ async function tick() {
 
   // fresh = unread and from the last 15 minutes (a device that was off doesn't get a pile of old ones)
   const fresh = notifications.filter((n) => !n.read && now - new Date(n.at).getTime() < 15 * 60e3)
-  if (!fresh.length) return { sent: 0 }
+  const nags = nagList({ tasks, companies, leaves } as any, now)
+  if (!fresh.length && !nags.size) return { sent: 0 }
 
   // Madar person -> sign-in email -> their devices
   const [{ data: members }, { data: subs }] = await Promise.all([
@@ -108,7 +156,30 @@ async function tick() {
       }
     }
   }
-  return { sent: count }
+
+  // the row in push_sent holds when this device was last reminded, so it is one row per device, not one per reminder
+  let nagged = 0
+  const at = new Date(now).toISOString()
+  const before = new Date(now - NAG_MS + 30e3).toISOString() // Cron is a few seconds early or late
+  for (const [userId, list] of nags) {
+    const id = `nag:${userId}`
+    for (const s of devicesOf(userId)) {
+      // claim first here too: only one tick can move the time on
+      const { data: again, error } = await db.from('push_sent').update({ at }).eq('notification_id', id).eq('endpoint', s.endpoint).lt('at', before).select('endpoint')
+      if (error) { console.error('nag claim failed', error); continue }
+      if (!again.length && (await db.from('push_sent').insert({ notification_id: id, endpoint: s.endpoint, at })).error) continue // reminded less than 10 minutes ago
+      const payload = JSON.stringify({ ...nagText(list as any), tag: 'nag', kind: 'reminder', taskId: list.length === 1 ? list[0].id : null, url: './#/tasks' })
+      try {
+        // a phone that was off gets only the latest one, and only while it is still current
+        await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, payload, { TTL: NAG_MS / 1000, urgency: 'high', topic: 'nags' })
+        nagged++
+      } catch (e: any) {
+        if (e?.statusCode === 404 || e?.statusCode === 410) await db.from('push_subs').delete().eq('endpoint', s.endpoint)
+        else console.error('nag failed', e?.statusCode, e?.body ?? e)
+      }
+    }
+  }
+  return { sent: count, nagged }
 }
 
 Deno.serve(async (req) => {

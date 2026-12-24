@@ -118,10 +118,11 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
           <input className="input" type="datetime-local" value={toLocalInput(t.dueAt)} onChange={(e) => set('dueAt', fromLocalInput(e.target.value))} />
         </label>
         <label className="field">
-          <span>التذكير</span>
+          <span>تذكير قبل الميعاد</span>
           <select className="select" value={t.remindBefore} onChange={(e) => set('remindBefore', Number(e.target.value))}>
             {REMIND_OPTIONS.map((o) => <option key={o.v} value={o.v}>{o.label}</option>)}
           </select>
+          <small className="soft">غير كده، المسؤول بيوصله تذكير كل 10 دقايق في مواعيد الشغل لحد ما يخلصها</small>
         </label>
         <label className="field">
           <span>الأولوية</span>

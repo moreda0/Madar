@@ -1,5 +1,5 @@
 // مدار service worker: app shell cache so it opens offline, push notifications, notification clicks.
-const CACHE = 'madar-v33'
+const CACHE = 'madar-v34'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -33,7 +33,7 @@ self.addEventListener('fetch', (e) => {
   }
 })
 
-// pushed from the madar-push function: {title, body, tag, taskId, kind}
+// pushed from the madar-push function: {title, body, tag, taskId, kind, url}
 // Madar's own vibration: a short orbit (three taps then a long one); late tasks buzz harder
 const VIBRATE = { assigned: [90, 70, 90, 70, 90, 70, 320], reminder: [120, 90, 120], overdue: [300, 120, 300, 120, 300] }
 self.addEventListener('push', (e) => {
@@ -52,7 +52,7 @@ self.addEventListener('push', (e) => {
     lang: 'ar',
     vibrate: VIBRATE[d.kind] || [120, 80, 120],
     requireInteraction: d.kind === 'overdue' || d.kind === 'assigned',
-    data: { url: d.taskId ? `./#/tasks?t=${d.taskId}` : './#/notifications' },
+    data: { url: d.taskId ? `./#/tasks?t=${d.taskId}` : d.url || './#/notifications' },
   })]))
 })
 

@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { cuts, wav } from '../../src/lib/audio'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import cases from '../merge-cases.json'
@@ -7,6 +7,7 @@ import { isEarlyLeave, isForgotten, isLate, isOpenShift, shiftOf } from '../../s
 import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '../../src/lib/performance'
 import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
 import { cleanPhone } from '../../src/lib/whatsapp'
+import { nagList, nagText } from '../../src/lib/nag'
 import { did } from '../../src/lib/words'
 import { canSeeTask, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
@@ -205,5 +206,38 @@ describe('ring picks', () => {
   it('remembers a new pick', () => {
     setPick('assigned', 'duck')
     expect(getPicks().assigned).toBe('duck')
+  })
+})
+
+describe('a reminder of open tasks every 10 minutes', () => {
+  const at = (iso: string) => Date.parse(iso)
+  const noon = at('2026-12-22T10:00:00Z') // Tuesday, 12:00 in Cairo
+  const who = (tasks: Task[], now = noon, extra = {}) => [...nagList({ tasks, companies: [day], leaves: [], ...extra }, now).keys()]
+  it('from 10 minutes after the task is made', () => {
+    expect(who([task({ createdAt: '2026-12-22T09:51:00Z' })])).toEqual([])
+    expect(who([task({ createdAt: '2026-12-22T09:50:00Z' })])).toEqual(['emp'])
+  })
+  it('until it is done or handed in, and again if it is sent back', () => {
+    expect((['todo', 'doing', 'review', 'done'] as const).map((status) => who([task({ status })]).length)).toEqual([1, 1, 0, 0])
+    expect(who([task({ assigneeId: undefined })])).toEqual([])
+  })
+  it('in working hours of working days only', () => {
+    expect(['2026-12-22T06:59:00Z', '2026-12-22T07:00:00Z', '2026-12-22T14:59:00Z', '2026-12-22T15:00:00Z', '2026-12-25T10:00:00Z'].map((t) => who([task({})], at(t)).length)).toEqual([0, 1, 1, 0, 0])
+    // Thursday's night shift ends on Friday morning
+    expect(['2026-12-25T01:00:00Z', '2026-12-25T21:00:00Z'].map((t) => who([task({})], at(t), { companies: [night] }).length)).toEqual([1, 0])
+  })
+  it('not on an approved leave or a holiday', () => {
+    const l = { id: 'l', from: '2026-12-21T22:00:00Z', to: '2026-12-22T22:00:00Z', type: 'x' }
+    const n = (leave: object) => who([task({})], noon, { leaves: [{ ...l, ...leave }] }).length
+    expect([n({ userId: 'emp', status: 'approved' }), n({ userId: 'emp', status: 'pending' }), n({ userId: 'other' }), n({ holiday: true })]).toEqual([0, 1, 1, 0])
+  })
+  it('one reminder for all of them, the nearest due first', () => {
+    const list = nagList({ tasks: [task({ title: 'أ' }), task({ title: 'ب', dueAt: '2026-12-30T10:00:00Z' }), task({ title: 'ج', dueAt: '2026-12-23T10:00:00Z' }), task({ title: 'د' })], companies: [day], leaves: [] }, noon).get('emp')!
+    expect(nagText(list)).toEqual({ title: 'عندك 4 مهام لسه ما خلصوش', body: 'ج · ب · أ · و1 كمان' })
+    expect(nagText(list.slice(0, 1))).toEqual({ title: 'مهمة لسه ما خلصتش', body: 'ج' })
+  })
+  it('the server has the same rules', () => {
+    const part = (f: string) => /\/\/ --- nag:start\n[^]*\/\/ --- nag:end\n/.exec(readFileSync(new URL(f, import.meta.url), 'utf8'))![0]
+    expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/nag.ts'))
   })
 })

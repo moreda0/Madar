@@ -98,7 +98,7 @@ export function TaskDrawer() {
               <span className={`tone-${task.status === 'done' ? 'muted' : due.tone}`}>{fmtDay(task.dueAt)} · <span className="num">{fmtTime(task.dueAt)}</span></span>
             ) : 'بدون ميعاد'}
           </Info>
-          <Info label="التذكير">{REMIND_OPTIONS.find((o) => o.v === task.remindBefore)?.label ?? `قبلها بـ ${task.remindBefore} دقيقة`}</Info>
+          <Info label="تذكير قبل الميعاد">{REMIND_OPTIONS.find((o) => o.v === task.remindBefore)?.label ?? `قبلها بـ ${task.remindBefore} دقيقة`}</Info>
           <Info label="تابعة لـ">{unit ? `${UNIT_LABEL[unit.type]}: ${unit.name}` : 'الشركة كلها'}</Info>
           <Info label="أنشأها">{users[task.creatorId]?.name ?? '—'}</Info>
           {task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}

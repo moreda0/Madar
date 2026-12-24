@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { useStore, useUI } from './store'
 import { playRing, ringFor } from './ring'
+import { NAG_MS, nagList, nagText } from './nag'
+import { pushState } from './push'
 
 /** Ask once for permission to show system notifications */
 export async function requestSystemNotifications(): Promise<NotificationPermission | 'unsupported'> {
@@ -69,6 +71,27 @@ export function useReminderEngine() {
     const h = setInterval(tick, 20000)
     return () => clearInterval(h)
   }, [me])
+
+  // open tasks, every 10 minutes. The server sends these to devices with notifications on (madar-push);
+  // here is only for the rest, while Madar is open
+  useEffect(() => {
+    if (!me) return
+    const KEY = `madar-nag:${me}` // shared by all open tabs
+    const tick = async () => {
+      if ((await pushState().catch(() => 'off')) === 'on') return
+      const now = Date.now()
+      if (now - Number(localStorage.getItem(KEY) ?? 0) < NAG_MS) return
+      const mine = nagList(useStore.getState(), now).get(me)
+      if (!mine) return
+      localStorage.setItem(KEY, String(now))
+      playRing('reminder')
+      const n = nagText(mine)
+      toast({ ...n, tone: 'info' })
+      systemNotify(n.title, n.body, 'nag')
+    }
+    const h = setInterval(tick, 20000)
+    return () => clearInterval(h)
+  }, [me, toast])
 
   // surface new notifications for me
   useEffect(() => {
