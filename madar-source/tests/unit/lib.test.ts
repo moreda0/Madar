@@ -6,7 +6,7 @@ import { merge3, same } from '../../src/lib/merge'
 import { isEarlyLeave, isForgotten, isLate, isOpenShift, shiftOf } from '../../src/lib/shift'
 import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '../../src/lib/performance'
 import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
-import { g, setReader, toMasculine } from '../../src/lib/words'
+import { did } from '../../src/lib/words'
 import { canSeeTask, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
@@ -108,12 +108,9 @@ describe('assistant', () => {
 })
 
 describe('wording', () => {
-  it('switches fixed text only, never names', () => {
-    setReader({ gender: 'm' })
-    expect(g`ضيفي ${'سجلي'} واكتبي`).toBe('ضيف سجلي واكتب')
-    setReader(undefined)
-    expect(g('ضيفي')).toBe('ضيفي')
-    expect(toMasculine('الشركة والفريق في البيت')).toBe('الشركة والفريق في البيت')
+  it('writes about a person as recorded, masculine otherwise', () => {
+    expect(did({ gender: 'f' }, 'كلّفتك', 'كلّفك')).toBe('كلّفتك')
+    expect(did(undefined, 'كلّفتك', 'كلّفك')).toBe('كلّفك')
   })
 })
 

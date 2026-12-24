@@ -4,7 +4,7 @@
 //                       app uses) and sends every new alert (new task, reminder, late...) to everyone
 //                       with a phone in Madar who didn't turn WhatsApp off, with buttons.
 //  GET  ?hub.*          Meta's one-time webhook check (WA_VERIFY_TOKEN).
-//  POST from Meta       replies: button taps (خلصت / فكّريني بعد ساعة), and text like "مهامي" or "خلصت 2".
+//  POST from Meta       replies: button taps (خلصت / فكّرني بعد ساعة), and text like "مهامي" or "خلصت 2".
 //                       Free text goes to Claude when ANTHROPIC_API_KEY is set; anything it would change
 //                       waits for a "تمام" tap.
 //
@@ -51,9 +51,7 @@ async function addNew(list: Rec[]): Promise<Rec[]> {
   if (error) throw error
   return data.map((r) => r.data)
 }
-/** feminine by default, like the app; people choose in their profile */
-const say = (u: Rec | undefined, f: string, m: string) => (u?.gender === 'm' ? m : f)
-/** what someone did: the general form until they choose */
+/** what someone did: masculine unless recorded otherwise */
 const did = (u: Rec | undefined, f: string, m: string) => (u?.gender === 'f' ? f : m)
 const rid = (p: string) => p + crypto.randomUUID().replace(/-/g, '').slice(0, 10)
 
@@ -131,7 +129,7 @@ async function tick() {
         add({ id: `late:${t.id}:${t.dueAt}:${u}`, userId: u, companyId: t.companyId, kind: 'overdue', title: 'مهمة عدّت ميعادها', body: t.title, taskId: t.id })
   }
 
-  // "فكّريني بعد ساعة"
+  // "فكّرني بعد ساعة"
   const { data: snoozes } = await db.from('wa_snooze').select('*').eq('done', false).lte('remind_at', new Date().toISOString())
   for (const s of snoozes ?? []) {
     const t = d.tasks.find((x) => x.id === s.task_id)
@@ -221,7 +219,7 @@ async function setState(phone: string, patch: Rec) {
   await db.from('wa_state').upsert({ phone, ...patch, updated_at: new Date().toISOString() }, { onConflict: 'phone' })
 }
 
-const help = (u: Rec) => 'أقدر أساعدك من هنا:\n• "مهامي" أو "ملخص" ← مهام النهارده والمتأخر\n• "خلصت 2" ← أعلّم المهمة رقم 2 من آخر قايمة\n• "' + say(u, 'ضيفي', 'ضيف') + ' مراجعة العقد بكرة الساعة 11"\n• ولما يجيلك تنبيه، ' + say(u, 'دوسي', 'دوس') + ' على الزرار اللي تحته: "خلصت" أو التأجيل ساعة\n\nمدار: ' + APP_URL
+const help = () => 'أقدر أساعدك من هنا:\n• "مهامي" أو "ملخص" ← مهام النهارده والمتأخر\n• "خلصت 2" ← أعلّم المهمة رقم 2 من آخر قايمة\n• "ضيف مراجعة العقد بكرة الساعة 11"\n• ولما يجيلك تنبيه، دوس على الزرار اللي تحته: "خلصت" أو التأجيل ساعة\n\nمدار: ' + APP_URL
 
 async function listMine(d: Data, me: Rec, phone: string, onlyLate = false) {
   const day = (x: string | Date) => new Date(x).toLocaleDateString('en-CA', { timeZone: 'Africa/Cairo' })
@@ -231,16 +229,16 @@ async function listMine(d: Data, me: Rec, phone: string, onlyLate = false) {
     .filter((t) => t.assigneeId === me.id && t.status !== 'done' && t.dueAt && day(t.dueAt) <= today && (!onlyLate || new Date(t.dueAt).getTime() < now))
     .sort((a, b) => a.dueAt.localeCompare(b.dueAt)).slice(0, 10)
   await setState(phone, { last_list: list.map((t) => t.id) })
-  if (!list.length) return sendText(phone, onlyLate ? `مفيش حاجة متأخرة ${say(me, 'عليكي', 'عليك')} 👏` : `مفيش مهام ${say(me, 'عليكي', 'عليك')} النهارده 👏`)
+  if (!list.length) return sendText(phone, onlyLate ? `مفيش حاجة متأخرة عليك 👏` : `مفيش مهام عليك النهارده 👏`)
   const lines = list.map((t, i) => `${i + 1}. ${t.title} · ${fmtWhen(t.dueAt)}${new Date(t.dueAt).getTime() < now ? ' ⚠️ متأخرة' : ''}`)
-  return sendText(phone, `${onlyLate ? say(me, 'المتأخر عليكي', 'المتأخر عليك') : 'مهامك النهارده'}:\n${lines.join('\n')}\n\n${say(me, 'ابعتي "خلصت" ورقمها لما تخلصي.', 'ابعت "خلصت" ورقمها لما تخلص.')}`)
+  return sendText(phone, `${onlyLate ? 'المتأخر عليك' : 'مهامك النهارده'}:\n${lines.join('\n')}\n\nابعت "خلصت" ورقمها لما تخلص.`)
 }
 
 /* online understanding with Claude (optional) */
-const SYSTEM = `إنتي "مساعد مدار" على واتساب. ردي بالمصري، قصير جداً (لحد 4 سطور)، نص عادي من غير Markdown.
-- خاطبي الشخص حسب me.gender في الـ context: f مؤنث، m مذكر.
-- استخدمي بس البيانات اللي في <context>. ماتخترعيش.
-- لو الشخص عايز يضيف مهمة أو يغيّر حالة مهمة، حطيها في actions وقولي "أعملها؟". التنفيذ بيستنى زرار "تمام".
+const SYSTEM = `إنت "مساعد مدار" على واتساب. رد بالمصري، قصير جداً (لحد 4 سطور)، نص عادي من غير Markdown.
+- خاطب الشخص دايمًا بصيغة المذكر.
+- استخدم بس البيانات اللي في <context>. ماتخترعش.
+- لو الشخص عايز يضيف مهمة أو يغيّر حالة مهمة، حطها في actions وقول "أعملها؟". التنفيذ بيستنى زرار "تمام".
 - create_task: companyId و assigneeId من الـ context. dueAt بصيغة ISO 8601 بتوقيت القاهرة أو null. priority: low | medium | high | urgent.
 - set_status: taskId من الـ context، status: todo | doing | review | done.`
 const nullable = (type: string, extra: Rec = {}) => ({ anyOf: [{ type, ...extra }, { type: 'null' }] })
@@ -259,7 +257,7 @@ async function askClaude(d: Data, me: Rec, text: string) {
   const mine = visibleTasks(d, me).filter((t) => t.status !== 'done').slice(0, 250)
   const myCompanies = d.companies.filter((c) => d.memberships.some((m) => m.userId === me.id && m.companyId === c.id))
   const context = {
-    now: new Date().toISOString(), timezone: 'Africa/Cairo', me: { id: me.id, name: me.name, gender: me.gender ?? 'f' },
+    now: new Date().toISOString(), timezone: 'Africa/Cairo', me: { id: me.id, name: me.name },
     companies: myCompanies.map((c) => ({ id: c.id, name: c.name, short: c.short })),
     people: d.users.filter((u) => d.memberships.some((m) => m.userId === u.id && myCompanies.some((c) => c.id === m.companyId))).map((u) => ({ id: u.id, name: u.name })),
     tasks: mine.map((t) => ({ id: t.id, title: t.title, status: t.status, priority: t.priority, dueAt: t.dueAt, assigneeId: t.assigneeId, companyId: t.companyId })),
@@ -330,24 +328,24 @@ async function handleMessage(m: Rec) {
       const { data: st } = await db.from('wa_state').select('pending').eq('phone', phone).maybeSingle()
       const pending = st?.pending
       await setState(phone, { pending: null })
-      if (!pending || pending.id !== id) return sendText(phone, say(me, 'الطلب ده خلص وقته، ابعتيه تاني لو سمحتي.', 'الطلب ده خلص وقته، ابعته تاني لو سمحت.'))
+      if (!pending || pending.id !== id) return sendText(phone, 'الطلب ده خلص وقته، ابعته تاني لو سمحت.')
       if (kind === 'no') return sendText(phone, 'ماشي، لغيته 👍')
       for (const a of pending.actions) await apply(d, me, a)
       return sendText(phone, 'تمام ✅ اتعمل، وهتلاقيه في مدار على كل الأجهزة.')
     }
     // a template button pressed with no task attached
     if (/خلص/.test(payload)) return sendText(phone, 'تمام 👍')
-    return sendText(phone, help(me))
+    return sendText(phone, help())
   }
 
-  if (m.type === 'audio') return sendText(phone, say(me, 'لسه مش بفهم الرسايل الصوتية 🙏 ابعتيها كتابة، أو استخدمي المايك في مساعد مدار جوه التطبيق.', 'لسه مش بفهم الرسايل الصوتية 🙏 ابعتها كتابة، أو استخدم المايك في مساعد مدار جوه التطبيق.'))
-  if (m.type !== 'text') return sendText(phone, help(me))
+  if (m.type === 'audio') return sendText(phone, 'لسه مش بفهم الرسايل الصوتية 🙏 ابعتها كتابة، أو استخدم المايك في مساعد مدار جوه التطبيق.')
+  if (m.type !== 'text') return sendText(phone, help())
 
   const raw: string = m.text?.body ?? ''
   const t = norm(raw)
   if (/^(مهامي|مهام|ملخص|النهارده|انهارده|عندي ايه|ورايا ايه|المهام)$/.test(t)) return listMine(d, me, phone)
   if (/^(المتاخر|متاخر|ايه المتاخر)$/.test(t)) return listMine(d, me, phone, true)
-  if (/^(مساعده|ساعديني|help|\?|اوامر|ازاي)$/.test(t)) return sendText(phone, help(me))
+  if (/^(مساعده|ساعدني|ساعديني|help|\?|اوامر|ازاي)$/.test(t)) return sendText(phone, help())
   if (/^(شكرا|متشكره|تسلمي|ميرسي|تمام|اوك|ok)$/.test(t)) return sendText(phone, '🌸')
 
   const doneNum = t.match(/^(خلصت|خلص|تم|قفلت)( رقم)? (\d{1,2})$/)
@@ -355,22 +353,22 @@ async function handleMessage(m: Rec) {
     const { data: st } = await db.from('wa_state').select('last_list').eq('phone', phone).maybeSingle()
     const id = (st?.last_list ?? [])[+doneNum[3] - 1]
     const task = id && visibleTasks(d, me).find((x) => x.id === id)
-    if (!task) return sendText(phone, say(me, 'ابعتي', 'ابعت') + ' "مهامي" الأول عشان القايمة تيجي بأرقامها.')
+    if (!task) return sendText(phone, 'ابعت "مهامي" الأول عشان القايمة تيجي بأرقامها.')
     await setStatus(d, task, 'done', me)
     return sendText(phone, `برافو ✅ "${task.title}" اتعلمت خلصت.`)
   }
 
-  if (!env('ANTHROPIC_API_KEY')) return sendText(phone, `الكلام ده مش واضح ليا 🙈\n\n${help(me)}`)
+  if (!env('ANTHROPIC_API_KEY')) return sendText(phone, `الكلام ده مش واضح ليا 🙈\n\n${help()}`)
   try {
     const ans = await askClaude(d, me, raw)
-    if (!ans) return sendText(phone, help(me))
+    if (!ans) return sendText(phone, help())
     if (!ans.actions.length) return sendText(phone, ans.reply)
     const pending = { id: crypto.randomUUID().slice(0, 8), actions: ans.actions }
     await setState(phone, { pending })
-    return sendButtons(phone, `${ans.reply}\n\n${ans.actions.map((a) => describe(d, a)).join('\n')}`, [{ id: `ok:${pending.id}`, title: say(me, 'تمام، اعمليها', 'تمام، اعملها') }, { id: `no:${pending.id}`, title: 'لأ' }])
+    return sendButtons(phone, `${ans.reply}\n\n${ans.actions.map((a) => describe(d, a)).join('\n')}`, [{ id: `ok:${pending.id}`, title: 'تمام، اعملها' }, { id: `no:${pending.id}`, title: 'لأ' }])
   } catch (e) {
     console.error('assistant failed', e)
-    return sendText(phone, `معلش حصلت مشكلة، ${say(me, 'جربي', 'جرب')} تاني كمان شوية.\n\n${help(me)}`)
+    return sendText(phone, `معلش حصلت مشكلة، جرب تاني كمان شوية.\n\n${help()}`)
   }
 }
 

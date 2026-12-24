@@ -2,7 +2,6 @@ import type { AttendanceRecord, Company, ID, Membership, MonthlyRating, OrgUnit,
 import { canSeeTask, canWorkOn } from './access'
 import { monthKey, monthScore } from './performance'
 import { fmtTime, isToday, PRIORITY_LABEL, PRIORITY_WEIGHT, STATUS_LABEL } from './utils'
-import { g } from './words'
 
 /**
  * مساعد مدار: understands short Egyptian Arabic requests on the device, with no server.
@@ -169,7 +168,7 @@ const STOP = new Set(['مهمه', 'المهمه', 'تاسك', 'بتاعه', 'ب�
 
 /* ---------- the engine ---------- */
 
-const suggest = () => ['ملخص النهارده', 'إيه المتأخر؟', g('ضيفي مهمة بكرة الساعة 3'), 'درجة التزامي']
+const suggest = () => ['ملخص النهارده', 'إيه المتأخر؟', 'ضيف مهمة بكرة الساعة 3', 'درجة التزامي']
 
 export function localAssistant(input: string, d: AssistantData, now = new Date()): AssistantReply {
   const t = norm(input)
@@ -183,12 +182,12 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
   const name = me?.name.split(' ')[0] ?? ''
   const people = d.users.filter((u) => u.id !== d.me && d.memberships.some((m) => m.userId === u.id && myCompanies.some((c) => c.id === m.companyId)))
 
-  if (!t) return { text: g('قوليلي محتاجة إيه 🙂'), suggestions: suggest() }
+  if (!t) return { text: 'قولي محتاج إيه 🙂', suggestions: suggest() }
 
   /* attendance: "سجلي حضور" is a check-in, not a task called "حضور" */
   if (/^(سجل|سجلي|اعمل|اعملي|عاوزه|عايزه|عاوز|عايز)( اسجل| اعمل| تسجيل)? (ال)?(حضور|حضوري|انصراف|انصرافي|بصمه)( |$)/.test(t)) {
     const out = has(t, 'انصراف')
-    return { text: out ? 'الانصراف بيتسجل من صفحة الحضور، ومعاه ملخص يومك.' : 'الحضور بيتسجل من صفحته، بالموقع أو بكود الشركة.', actions: [{ type: 'open', path: '/attendance', label: out ? g('سجلي انصراف') : g('سجلي حضور') }] }
+    return { text: out ? 'الانصراف بيتسجل من صفحة الحضور، ومعاه ملخص يومك.' : 'الحضور بيتسجل من صفحته، بالموقع أو بكود الشركة.', actions: [{ type: 'open', path: '/attendance', label: out ? 'سجل انصراف' : 'سجل حضور' }] }
   }
 
   /* create */
@@ -227,13 +226,13 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
     while (words.length && /^(و|في|يوم|علي|على|ل|الساعة|الساعه|ب)$/.test(norm(words[words.length - 1]))) words.pop()
     while (words.length && /^(و|ان|إن|إني|اني)$/.test(norm(words[0]))) words.shift()
     const title = words.join(' ').replace(/^[-:،,\s]+|[-:،,\s]+$/g, '')
-    if (!title) return { text: g('تمام، اسم المهمة إيه؟ قوليها مرة واحدة، مثلاً: "ضيفي مراجعة العقد بكرة الساعة 11"') }
+    if (!title) return { text: 'تمام، اسم المهمة إيه؟ قولها مرة واحدة، مثلاً: "ضيف مراجعة العقد بكرة الساعة 11"' }
     // company: the one named, else the assignee's, else the only/first one
     if (!company && assignee) company = myCompanies.find((c) => d.memberships.some((m) => m.userId === assignee!.id && m.companyId === c.id))
     if (!company) company = myCompanies[0]
-    if (!company) return { text: g('لسه مفيش شركات عندك. ضيفي شركة الأول من الهيكل التنظيمي.'), actions: [{ type: 'open', path: '/org', label: g('افتحي الهيكل') }] }
+    if (!company) return { text: 'لسه مفيش شركات عندك. ضيف شركة الأول من الهيكل التنظيمي.', actions: [{ type: 'open', path: '/org', label: 'افتح الهيكل' }] }
     const due = dueAt ?? endOfWorkday(now, company)
-    const who = assignee ? `لـ ${assignee.name}` : g('ليكي')
+    const who = assignee ? `لـ ${assignee.name}` : 'ليك'
     return {
       text: `هضيف مهمة "${title}" ${who} في ${company.short}، ميعادها ${whenLabel(due, now)}${priority !== 'medium' ? `، وأولويتها ${PRIORITY_LABEL[priority]}` : ''}. أضيفها؟`,
       actions: [{ type: 'create_task', title, companyId: company.id, dueAt: due.toISOString(), priority, assigneeId: assignee?.id ?? d.me }],
@@ -245,27 +244,27 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
   if (doneM) {
     const words = doneM[4].split(/\s+/)
     const task = matchTask(words, open.filter((x) => canWorkOn(d, d.me, x)))
-    if (!task) return { text: g`مش لاقية مهمة مفتوحة اسمها "${doneM[4]}". جربي كلمة من اسمها.`, taskIds: mine.slice(0, 5).map((x) => x.id) }
+    if (!task) return { text: `مش لاقي مهمة مفتوحة اسمها "${doneM[4]}". جرب كلمة من اسمها.`, taskIds: mine.slice(0, 5).map((x) => x.id) }
     return { text: `قصدك "${task.title}"؟ أعلّمها خلصت؟`, taskIds: [task.id], actions: [{ type: 'set_status', taskId: task.id, status: 'done' }] }
   }
   const startM = t.match(/^(ابدئي|ابتدي|بدات|ابدا|شغاله علي|بشتغل علي) (في |علي )?(مهمه )?(.+)/)
   if (startM) {
     const task = matchTask(startM[4].split(/\s+/), open.filter((x) => canWorkOn(d, d.me, x)))
-    if (task) return { text: g`"${task.title}" أخليها شغالة عليها دلوقتي؟`, taskIds: [task.id], actions: [{ type: 'set_status', taskId: task.id, status: 'doing' }] }
+    if (task) return { text: `"${task.title}" أخليها شغال عليها دلوقتي؟`, taskIds: [task.id], actions: [{ type: 'set_status', taskId: task.id, status: 'doing' }] }
   }
 
   /* late */
   if (has(t, 'متاخر', 'اتاخر', 'فات ميعاد', 'عدي ميعاد', 'فاتت')) {
     const team = has(t, 'فريق', 'الناس', 'مين', 'الموظفين')
     const list = late(team ? open : mine)
-    if (!list.length) return { text: team ? 'مفيش حاجة متأخرة عند الفريق. برافو عليهم 👏' : g('مفيش ولا مهمة متأخرة عليكي 👏'), suggestions: ['ملخص النهارده'] }
+    if (!list.length) return { text: team ? 'مفيش حاجة متأخرة عند الفريق. برافو عليهم 👏' : 'مفيش ولا مهمة متأخرة عليك 👏', suggestions: ['ملخص النهارده'] }
     if (team) {
       const by = new Map<string, number>()
       list.forEach((x) => by.set(x.assigneeId ?? '', (by.get(x.assigneeId ?? '') ?? 0) + 1))
       const lines = [...by].sort((a, b) => b[1] - a[1]).map(([u, n]) => `• ${d.users.find((x) => x.id === u)?.name ?? 'من غير مسؤول'}: ${n}`)
       return { text: `في ${tasksWord(list.length)} متأخرة:\n${lines.join('\n')}`, taskIds: list.slice(0, 6).map((x) => x.id) }
     }
-    return { text: g`عليكي ${tasksWord(list.length)} متأخرة، أقدمهم الأول:`, taskIds: list.slice(0, 6).map((x) => x.id) }
+    return { text: `عليك ${tasksWord(list.length)} متأخرة، أقدمهم الأول:`, taskIds: list.slice(0, 6).map((x) => x.id) }
   }
 
   /* score */
@@ -282,23 +281,23 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
   if (has(t, 'حضور', 'بصمه', 'وصلت', 'انصراف', 'مشيت', 'سجلت')) {
     const rec = d.attendance.filter((a) => a.userId === d.me && isToday(a.checkInAt))
     const txt = rec.length
-      ? rec.map((a) => g`سجلتي حضور ${d.companies.find((c) => c.id === a.companyId)?.short ?? ''} الساعة ${fmtTime(a.checkInAt)}${a.late ? ' (متأخر)' : ''}${a.checkOutAt ? `، وانصراف ${fmtTime(a.checkOutAt)}` : ''}`).join('\n')
-      : g('لسه ما سجلتيش حضور النهارده.')
-    return { text: txt, actions: [{ type: 'open', path: '/attendance', label: rec.length ? 'صفحة الحضور' : g('سجلي حضور') }] }
+      ? rec.map((a) => `سجلت حضور ${d.companies.find((c) => c.id === a.companyId)?.short ?? ''} الساعة ${fmtTime(a.checkInAt)}${a.late ? ' (متأخر)' : ''}${a.checkOutAt ? `، وانصراف ${fmtTime(a.checkOutAt)}` : ''}`).join('\n')
+      : 'لسه ما سجلتش حضور النهارده.'
+    return { text: txt, actions: [{ type: 'open', path: '/attendance', label: rec.length ? 'صفحة الحضور' : 'سجل حضور' }] }
   }
 
   /* week */
   if (has(t, 'الاسبوع', 'الأسبوع', 'الجمعه دي')) {
     const end = new Date(now); end.setDate(end.getDate() + 7)
     const list = mine.filter((x) => x.dueAt && new Date(x.dueAt) <= end).sort(byDue)
-    return list.length ? { text: g`عليكي ${tasksWord(list.length)} لحد آخر الأسبوع:`, taskIds: list.slice(0, 8).map((x) => x.id) } : { text: g('الأسبوع فاضي من المهام المتسجلة عليكي.') }
+    return list.length ? { text: `عليك ${tasksWord(list.length)} لحد آخر الأسبوع:`, taskIds: list.slice(0, 8).map((x) => x.id) } : { text: 'الأسبوع فاضي من المهام المتسجلة عليك.' }
   }
 
   /* find */
   const findM = t.match(/^(فين|دوري علي|دور علي|هاتي|ابحثي عن|ابحث عن|لاقيلي) (مهمه )?(.+)/)
   if (findM) {
     const task = matchTask(findM[3].split(/\s+/), visible)
-    return task ? { text: `لقيتها: "${task.title}"، ${STATUS_LABEL[task.status]}${task.dueAt ? `، ميعادها ${whenLabel(new Date(task.dueAt), now)}` : ''}.`, taskIds: [task.id] } : { text: g('مش لاقياها. جربي كلمة تانية من اسمها.') }
+    return task ? { text: `لقيتها: "${task.title}"، ${STATUS_LABEL[task.status]}${task.dueAt ? `، ميعادها ${whenLabel(new Date(task.dueAt), now)}` : ''}.`, taskIds: [task.id] } : { text: 'مش لاقيها. جرب كلمة تانية من اسمها.' }
   }
 
   /* brief */
@@ -308,20 +307,20 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
     const top = [...l, ...today.filter((x) => !l.includes(x))].sort((a, b) => PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority])
     const parts = [
       `${greet(now)} يا ${name}.`,
-      today.length ? g`النهارده عليكي ${tasksWord(today.length)}.` : 'مفيش مهام ميعادها النهارده.',
+      today.length ? `النهارده عليك ${tasksWord(today.length)}.` : 'مفيش مهام ميعادها النهارده.',
       l.length ? `وفي ${tasksWord(l.length)} متأخرة، دول أولى حاجة.` : 'ومفيش حاجة متأخرة 👏',
-      checked ? '' : g('ومتنسيش تسجلي حضورك.'),
+      checked ? '' : 'ومتنساش تسجل حضورك.',
       top[0] ? `لو هبدأ بحاجة: "${top[0].title}".` : '',
     ].filter(Boolean)
-    return { text: parts.join(' '), taskIds: top.slice(0, 6).map((x) => x.id), actions: checked ? undefined : [{ type: 'open', path: '/attendance', label: g('سجلي حضور') }] }
+    return { text: parts.join(' '), taskIds: top.slice(0, 6).map((x) => x.id), actions: checked ? undefined : [{ type: 'open', path: '/attendance', label: 'سجل حضور' }] }
   }
 
   /* chit-chat */
-  if (/^(ازيك|ازيكي|اهلا|هاي|هلو|صباح|مساء|السلام)/.test(t)) return { text: g`${greet(now)} يا ${name} 🌸 أقدر أساعدك في مهامك ومواعيدك. تحبي أبدأ بملخص النهارده؟`, suggestions: suggest() }
-  if (/^(شكرا|متشكره|تسلمي|ميرسي|حبيبتي)/.test(t)) return { text: g('العفو، أنا هنا لو احتجتي حاجة 🌸') }
-  if (has(t, 'بتعرف', 'تقدري تعملي', 'مساعده', 'ساعديني', 'ازاي استخدم')) return { text: g('أقدر:\n• أديكي ملخص يومك والمتأخر\n• أضيف مهمة بالكلام: "ضيفي اجتماع مع سارة بكرة الساعة 11"\n• أعلّم مهمة خلصت: "خلصت تقرير المبيعات"\n• أقولك درجة التزامك وحضورك\n• أدور على مهمة: "فين مهمة العقد"'), suggestions: suggest() }
+  if (/^(ازيك|ازيكي|اهلا|هاي|هلو|صباح|مساء|السلام)/.test(t)) return { text: `${greet(now)} يا ${name} 🌸 أقدر أساعدك في مهامك ومواعيدك. تحب أبدأ بملخص النهارده؟`, suggestions: suggest() }
+  if (/^(شكرا|متشكره|تسلمي|ميرسي|حبيبتي)/.test(t)) return { text: 'العفو، أنا هنا لو احتجت حاجة 🌸' }
+  if (has(t, 'بتعرف', 'تقدر تعمل', 'تقدري تعملي', 'مساعده', 'ساعدني', 'ساعديني', 'ازاي استخدم')) return { text: 'أقدر:\n• أديك ملخص يومك والمتأخر\n• أضيف مهمة بالكلام: "ضيف اجتماع مع سارة بكرة الساعة 11"\n• أعلّم مهمة خلصت: "خلصت تقرير المبيعات"\n• أقولك درجة التزامك وحضورك\n• أدور على مهمة: "فين مهمة العقد"', suggestions: suggest() }
 
-  return { text: g('معلش مش فاهمة قوي 🙈 جربي حاجة من دول:'), suggestions: suggest(), unsure: true }
+  return { text: 'معلش مش فاهم قوي 🙈 جرب حاجة من دول:', suggestions: suggest(), unsure: true }
 }
 
 /** Asks for thinking (why, compare, advise…), not a list the device can put together: better answered online when possible */
@@ -361,7 +360,7 @@ export function assistantContext(d: AssistantData, now = new Date()) {
   return {
     now: now.toISOString(),
     timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-    me: { id: d.me, name: d.users.find((u) => u.id === d.me)?.name, gender: d.users.find((u) => u.id === d.me)?.gender ?? 'f' },
+    me: { id: d.me, name: d.users.find((u) => u.id === d.me)?.name },
     companies: myCompanies.map((c) => ({ id: c.id, name: c.name, short: c.short, myRole: d.memberships.find((m) => m.userId === d.me && m.companyId === c.id)?.role })),
     people: d.users
       .filter((u) => d.memberships.some((m) => m.userId === u.id && myCompanies.some((c) => c.id === m.companyId)))

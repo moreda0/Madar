@@ -8,9 +8,8 @@ import { PRIORITY_LABEL, STATUS_LABEL, uid } from '../lib/utils'
 import type { Priority, TaskStatus } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
 import { Icon } from '../components/Icon'
-import { g } from '../lib/words'
 
-const STARTERS = ['ملخص النهارده', 'إيه المتأخر عليا؟', 'مين متأخر في الفريق؟', 'ضيفي مهمة بكرة الساعة 3', 'درجة التزامي', 'عندي إيه الأسبوع ده؟']
+const STARTERS = ['ملخص النهارده', 'إيه المتأخر عليا؟', 'مين متأخر في الفريق؟', 'ضيف مهمة بكرة الساعة 3', 'درجة التزامي', 'عندي إيه الأسبوع ده؟']
 
 type SR = { lang: string; interimResults: boolean; continuous: boolean; start(): void; stop(): void; onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null; onend: (() => void) | null; onerror: ((e: { error: string }) => void) | null }
 const SpeechRec: (new () => SR) | undefined = (window as unknown as { SpeechRecognition?: new () => SR; webkitSpeechRecognition?: new () => SR }).SpeechRecognition
@@ -31,7 +30,7 @@ function cleanActions(rows: Record<string, string | null>[], d: AssistantData): 
     } else if (r.type === 'set_status' && d.tasks.some((t) => t.id === r.taskId) && ['todo', 'doing', 'review', 'done'].includes(r.status ?? '')) {
       out.push({ type: 'set_status', taskId: r.taskId!, status: r.status as TaskStatus })
     } else if (r.type === 'open' && r.path && /^\/[a-z]*$/.test(r.path)) {
-      out.push({ type: 'open', path: r.path, label: r.label || g('افتحي') })
+      out.push({ type: 'open', path: r.path, label: r.label || 'افتح' })
     }
   }
   return out
@@ -101,7 +100,7 @@ export function Assistant() {
   }
 
   const listen = () => {
-    if (!SpeechRec) return toast({ title: 'المتصفح ده مش بيدعم الكلام', body: g('جربي Chrome، أو اكتبي'), tone: 'warn' })
+    if (!SpeechRec) return toast({ title: 'المتصفح ده مش بيدعم الكلام', body: 'جرب Chrome، أو اكتب', tone: 'warn' })
     if (listening) { recRef.current?.stop(); return }
     const rec = new SpeechRec()
     rec.lang = 'ar-EG'
@@ -113,7 +112,7 @@ export function Assistant() {
       finalText = r.map((x) => x[0].transcript).join(' ')
       setText(finalText)
     }
-    rec.onerror = (e) => { if (e.error === 'not-allowed') toast({ title: g('اسمحي للمايك من إعدادات المتصفح'), tone: 'warn' }) }
+    rec.onerror = (e) => { if (e.error === 'not-allowed') toast({ title: 'اسمح للمايك من إعدادات المتصفح', tone: 'warn' }) }
     rec.onend = () => { setListening(false); if (finalText.trim()) send(finalText) }
     recRef.current = rec
     setListening(true)
@@ -123,7 +122,7 @@ export function Assistant() {
   const actionLabel = (a: AssistantAction) => {
     if (a.type === 'create_task') {
       const who = users.find((u) => u.id === a.assigneeId)
-      return `${a.title} · ${who?.id === me ? g('ليكي') : who?.name ?? ''} · ${companies.find((c) => c.id === a.companyId)?.short ?? ''}${a.dueAt ? ` · ${whenLabel(new Date(a.dueAt))}` : ''}${a.priority !== 'medium' ? ` · ${PRIORITY_LABEL[a.priority]}` : ''}`
+      return `${a.title} · ${who?.id === me ? 'ليك' : who?.name ?? ''} · ${companies.find((c) => c.id === a.companyId)?.short ?? ''}${a.dueAt ? ` · ${whenLabel(new Date(a.dueAt))}` : ''}${a.priority !== 'medium' ? ` · ${PRIORITY_LABEL[a.priority]}` : ''}`
     }
     if (a.type === 'set_status') return `${tasks.find((t) => t.id === a.taskId)?.title ?? ''} ← ${STATUS_LABEL[a.status]}`
     return a.label
@@ -137,15 +136,15 @@ export function Assistant() {
           <div style={{ fontWeight: 700 }}>مساعد مدار</div>
           <div className="muted" style={{ fontSize: 12 }}>{online ? 'بيفهم أي سؤال (أونلاين مع Claude)، والأوامر السريعة على الجهاز' : 'بيشتغل على الجهاز ده بس'}</div>
         </div>
-        {ready && agreed && <button className="btn ghost sm" onClick={() => setAgreed(agreed === 'yes' ? 'no' : 'yes')}>{agreed === 'yes' ? g('اقفلي الأونلاين') : g('شغّلي الأونلاين')}</button>}
+        {ready && agreed && <button className="btn ghost sm" onClick={() => setAgreed(agreed === 'yes' ? 'no' : 'yes')}>{agreed === 'yes' ? 'اقفل الأونلاين' : 'شغّل الأونلاين'}</button>}
         {msgs.length > 0 && <button className="btn ghost sm" onClick={clear}>محادثة جديدة</button>}
       </div>
 
       <div className="chat-body" aria-live="polite">
         {ready && agreed === null && (
           <div className="card stack" style={{ gap: 10 }}>
-            <div style={{ fontWeight: 600 }}>{g('تحبي المساعد يستعين بـ Claude؟')}</div>
-            <div className="soft" style={{ fontSize: 14 }}>{g('عشان يجاوب الأسئلة الصعبة، سؤالك وأسماء المهام والناس اللي بتشوفيهم في مدار بيتبعتوا لـ Claude (شركة Anthropic). من غيره المساعد بيشتغل على الجهاز ده بس، بالأوامر البسيطة.')}</div>
+            <div style={{ fontWeight: 600 }}>تحب المساعد يستعين بـ Claude؟</div>
+            <div className="soft" style={{ fontSize: 14 }}>عشان يجاوب الأسئلة الصعبة، سؤالك وأسماء المهام والناس اللي بتشوفهم في مدار بيتبعتوا لـ Claude (شركة Anthropic). من غيره المساعد بيشتغل على الجهاز ده بس، بالأوامر البسيطة.</div>
             <div className="row wrap">
               <button className="btn primary sm" onClick={() => setAgreed('yes')}>موافقة</button>
               <button className="btn ghost sm" onClick={() => setAgreed('no')}>لأ، على الجهاز بس</button>
@@ -156,9 +155,9 @@ export function Assistant() {
           <div className="chat-empty stack" style={{ gap: 14, alignItems: 'center', textAlign: 'center' }}>
             <span className="ai-orb lg" aria-hidden="true"><Icon name="sparkle" size={30} /></span>
             <h2>أهلاً، أنا مساعدك في مدار</h2>
-            <p className="soft" style={{ margin: 0, maxWidth: 420 }}>{g('اسأليني عن يومك والمتأخر، أو قوليلي "ضيفي مهمة…" بالكلام العادي، أو دوسي على المايك واتكلمي.')}</p>
+            <p className="soft" style={{ margin: 0, maxWidth: 420 }}>{'اسألني عن يومك والمتأخر، أو قولي "ضيف مهمة…" بالكلام العادي، أو دوس على المايك واتكلم.'}</p>
             <div className="chips" style={{ flexWrap: 'wrap', justifyContent: 'center' }}>
-              {STARTERS.map(g).map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}
+              {STARTERS.map((s) => <button key={s} className="chip" onClick={() => send(s)}>{s}</button>)}
             </div>
           </div>
         )}
@@ -183,10 +182,10 @@ export function Assistant() {
                         ) : (
                           <div className="row" style={{ gap: 6 }}>
                             <button className="btn primary sm" onClick={() => run(m, a, i)}>
-                              {a.type === 'create_task' ? g('أضيفيها') : a.type === 'set_status' ? 'أيوه' : a.label}
+                              {a.type === 'create_task' ? 'أضيفها' : a.type === 'set_status' ? 'أيوه' : a.label}
                             </button>
                             {a.type === 'create_task' && (
-                              <button className="btn ghost sm" onClick={() => { openNewTask({ companyId: a.companyId, title: a.title, dueAt: a.dueAt, priority: a.priority, assigneeId: a.assigneeId }); patch(m.id, { done: [...(m.done ?? []), i] }) }}>{g('عدّلي الأول')}</button>
+                              <button className="btn ghost sm" onClick={() => { openNewTask({ companyId: a.companyId, title: a.title, dueAt: a.dueAt, priority: a.priority, assigneeId: a.assigneeId }); patch(m.id, { done: [...(m.done ?? []), i] }) }}>عدّل الأول</button>
                             )}
                           </div>
                         )}
@@ -208,11 +207,11 @@ export function Assistant() {
       </div>
 
       <form className="chat-input row" onSubmit={(e) => { e.preventDefault(); send(text) }}>
-        <button type="button" className={`btn icon ${listening ? 'primary listening' : 'ghost'}`} onClick={listen} aria-label={listening ? g('وقفي التسجيل') : g('اتكلمي')} title={g('اتكلمي')}>
+        <button type="button" className={`btn icon ${listening ? 'primary listening' : 'ghost'}`} onClick={listen} aria-label={listening ? 'وقف التسجيل' : 'اتكلم'} title="اتكلم">
           <Icon name="mic" size={20} />
         </button>
-        <input className="input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? g('سامعاكي…') : g('اكتبي أو اتكلمي… مثلاً: ضيفي اجتماع بكرة الساعة 11')} aria-label="رسالتك" />
-        <button className="btn primary icon" disabled={!text.trim() || thinking} aria-label={g('ابعتي')}><Icon name="send" size={20} /></button>
+        <input className="input" style={{ flex: 1 }} value={text} onChange={(e) => setText(e.target.value)} placeholder={listening ? 'سامعك…' : 'اكتب أو اتكلم… مثلاً: ضيف اجتماع بكرة الساعة 11'} aria-label="رسالتك" />
+        <button className="btn primary icon" disabled={!text.trim() || thinking} aria-label="ابعت"><Icon name="send" size={20} /></button>
       </form>
     </div>
   )

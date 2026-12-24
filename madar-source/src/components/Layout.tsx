@@ -12,7 +12,6 @@ import { enablePush } from '../lib/push'
 import { useStorageProblem } from '../lib/storage'
 import { useIsOwner, useSync } from '../lib/sync'
 import { ROLE_LABEL } from '../lib/utils'
-import { g } from '../lib/words'
 
 const NAV = [
   { to: '/', label: 'اليوم', icon: 'today', end: true },
@@ -139,7 +138,7 @@ export function Layout() {
           {saveFailed && (
             <div className="card row" role="alert" style={{ borderColor: 'var(--rose)', marginBottom: 16 }}>
               <Icon name="alert" style={{ color: 'var(--rose)' }} />
-              <span>{g('الجهاز مش راضي يحفظ البيانات (المساحة خلصانة أو المتصفح في وضع خاص). فضّي مساحة قبل ما تقفلي مدار، عشان مفيش حاجة تضيع.')}</span>
+              <span>الجهاز مش راضي يحفظ البيانات (المساحة خلصانة أو المتصفح في وضع خاص). فضّي مساحة قبل ما تقفل مدار، عشان مفيش حاجة تضيع.</span>
             </div>
           )}
           <Suspense fallback={null}><Outlet /></Suspense>

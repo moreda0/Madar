@@ -5,7 +5,6 @@ import type { Company, Leave } from '../lib/types'
 import { fmtShortDate } from '../lib/utils'
 import { Avatar, Overlay } from './ui'
 import { Icon } from './Icon'
-import { g } from '../lib/words'
 
 export const LEAVE_TYPES = ['اعتيادي', 'مرضي', 'عارضة', 'مأمورية', 'من غير مرتب']
 const STATUS: Record<NonNullable<Leave['status']>, { t: string; c: string }> = {
@@ -39,7 +38,7 @@ export function LeavesCard({ company }: { company: Company }) {
       <div className="card-head" style={{ marginBottom: 0 }}>
         <h3>الإجازات</h3>
         <span className="spacer" />
-        <button className="btn sm" onClick={() => setAsking(true)}><Icon name="plus" size={16} />{g(' اطلبي إجازة')}</button>
+        <button className="btn sm" onClick={() => setAsking(true)}><Icon name="plus" size={16} />{' اطلب إجازة'}</button>
       </div>
 
       {waiting.length > 0 && <div className="soft" style={{ fontSize: 13, fontWeight: 600 }}>{readOnly ? 'مستنية رد المدير' : 'مستنية ردك'}</div>}
@@ -109,7 +108,7 @@ function AskLeave({ company, self, onClose }: { company: Company; self: boolean;
         <label className="field"><span>ملاحظة (اختياري)</span><input className="input" maxLength={200} value={note} onChange={(e) => setNote(e.target.value)} /></label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary">{self ? g('سجليها') : g('ابعتي الطلب')}</button>
+          <button className="btn primary">{self ? 'سجلها' : 'ابعت الطلب'}</button>
         </div>
       </form>
     </Overlay>

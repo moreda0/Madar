@@ -23,7 +23,7 @@ import { buildSeed } from './seed'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
 import { kvDel, kvGet, saver } from './storage'
 import { fmtDay, fmtShortDate, randomSecret, uid, STATUS_LABEL } from './utils'
-import { did, forUser } from './words'
+import { did } from './words'
 
 /**
  * Local data layer: the copy on this device, which every screen reads from, so the app works offline.
@@ -399,7 +399,7 @@ export const useStore = create<State>()(
           // it starts on its date (applyDuePromotions here, private.apply_promotions on the server)
           set((s) => ({ promotions: s.promotions.map((x) => (x.id === id ? { ...x, status: approve ? 'approved' : 'rejected', ...(approve ? { pendingApply: true } : {}), decidedBy: deciderId, decidedAt: new Date().toISOString() } : x)) }))
           if (approve) get().applyDuePromotions(deciderId)
-          if (approve) push({ userId: p.userId, companyId: p.companyId, kind: 'performance', title: 'مبروك! اتعتمدت ترقيتك', body: `${forUser(userOf(p.userId), 'بقيتي', 'بقيت')} ${p.toTitle} من ${p.effectiveDate}` })
+          if (approve) push({ userId: p.userId, companyId: p.companyId, kind: 'performance', title: 'مبروك! اتعتمدت ترقيتك', body: `بقيت ${p.toTitle} من ${p.effectiveDate}` })
           if (p.proposedBy !== deciderId)
             push({ userId: p.proposedBy, companyId: p.companyId, kind: 'performance', title: approve ? `ترقية ${nameOf(p.userId)} اتعتمدت` : `ترقية ${nameOf(p.userId)} اترفضت`, body: p.toTitle })
         },

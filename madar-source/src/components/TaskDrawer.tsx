@@ -7,7 +7,6 @@ import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { taskMessage, waLink, waNumber } from '../lib/whatsapp'
-import { g } from '../lib/words'
 
 export function TaskDrawer() {
   const id = useUI((s) => s.openTaskId)
@@ -47,7 +46,7 @@ export function TaskDrawer() {
       <Overlay onClose={() => setEditing(false)} kind="drawer" label="تعديل المهمة">
         <TaskEditor
           initial={task}
-          submitLabel={g('احفظي')}
+          submitLabel="احفظ"
           onCancel={() => setEditing(false)}
           onSubmit={(t) => {
             updateTask(task.id, t, me)
@@ -109,11 +108,11 @@ export function TaskDrawer() {
         {assignee && assignee.id !== me && (
           waNumber(assignee.phone) ? (
             <a className="btn wa" href={waLink(assignee.phone, taskMessage(task, assignee, company))} target="_blank" rel="noreferrer">
-              <Icon name="whatsapp" size={18} />{g(' ابعتيها لـ ')}{assignee.name} على واتساب
+              <Icon name="whatsapp" size={18} />{' ابعتها لـ '}{assignee.name} على واتساب
             </a>
           ) : canEdit && (
             <div className="muted" style={{ fontSize: 13 }}>
-              <Icon name="whatsapp" size={14} />{g(' عشان تبعتيها لـ ')}{assignee.name}{g(' على واتساب، ضيفي رقمه من')}{' '}
+              <Icon name="whatsapp" size={14} />{' عشان تبعتها لـ '}{assignee.name}{' على واتساب، ضيف رقمه من'}{' '}
               <button className="btn ghost sm" onClick={() => { close(); nav('/org') }}>الهيكل التنظيمي</button>
             </div>
           )
@@ -123,7 +122,7 @@ export function TaskDrawer() {
           <section className="card row wrap" style={{ padding: 14, justifyContent: 'space-between' }}>
             <div>
               <h3>جودة الشغل</h3>
-              <div className="muted" style={{ fontSize: 12 }}>{task.rating ? `قيّمها ${users[task.ratedBy ?? '']?.name ?? ''}` : g('قيّمي المهمة، والتقييم بيدخل في درجة الالتزام')}</div>
+              <div className="muted" style={{ fontSize: 12 }}>{task.rating ? `قيّمها ${users[task.ratedBy ?? '']?.name ?? ''}` : 'قيّم المهمة، والتقييم بيدخل في درجة الالتزام'}</div>
             </div>
             <Stars value={task.rating ?? 0} onChange={canRate ? (v) => rateTask(task.id, v, me) : undefined} label="تقييم جودة المهمة" />
           </section>
@@ -166,7 +165,7 @@ export function TaskDrawer() {
               }}
             >
               <input className="input" value={newSub} onChange={(e) => setNewSub(e.target.value)} placeholder="خطوة جديدة" aria-label="خطوة جديدة" />
-              <button className="btn icon" aria-label={g('ضيفي')}><Icon name="plus" /></button>
+              <button className="btn icon" aria-label="ضيف"><Icon name="plus" /></button>
             </form>}
           </div>
         </section>
@@ -195,8 +194,8 @@ export function TaskDrawer() {
               setComment('')
             }}
           >
-            <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder={g('اكتبي تعليق أو تحديث…')} aria-label="تعليق" />
-            <button className="btn primary" disabled={!comment.trim()}>{g('ابعتي')}</button>
+            <input className="input" value={comment} onChange={(e) => setComment(e.target.value)} placeholder="اكتب تعليق أو تحديث…" aria-label="تعليق" />
+            <button className="btn primary" disabled={!comment.trim()}>ابعت</button>
           </form>}
         </section>
 
@@ -205,13 +204,13 @@ export function TaskDrawer() {
             className="btn danger"
             style={{ alignSelf: 'flex-start' }}
             onClick={async () => {
-              if (await ask(g('متأكدة إنك عايزة تمسحي المهمة دي؟'))) {
+              if (await ask('متأكد إنك عايز تمسح المهمة دي؟')) {
                 removeTask(task.id)
                 close()
               }
             }}
           >
-            <Icon name="trash" size={18} />{g(' امسحي المهمة')}
+            <Icon name="trash" size={18} />{' امسح المهمة'}
           </button>
         )}
       </div>

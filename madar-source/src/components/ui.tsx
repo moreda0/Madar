@@ -4,7 +4,6 @@ import { useMyCompanies } from '../lib/access'
 import type { Company, User } from '../lib/types'
 import { hexA, ink } from '../lib/utils'
 import { Icon } from './Icon'
-import { g } from '../lib/words'
 
 export function Overlay({ onClose, children, kind = 'modal', label }: { onClose: () => void; children: ReactNode; kind?: 'modal' | 'drawer'; label: string }) {
   const box = useRef<HTMLDivElement>(null)
@@ -184,13 +183,13 @@ function Confirm({ req }: { req: NonNullable<ReturnType<typeof useUI.getState>['
       <div className="stack" style={{ gap: 18 }}>
         <h2 style={{ lineHeight: 1.5 }}>{req.message}</h2>
         {req.word && (
-          <label className="field"><span>{g('للتأكيد اكتبي: ')}<b style={{ userSelect: 'all' }}>{req.word}</b></span>
+          <label className="field"><span>{'للتأكيد اكتب: '}<b style={{ userSelect: 'all' }}>{req.word}</b></span>
             <input className="input" autoFocus value={typed} onChange={(e) => setTyped(e.target.value)} />
           </label>
         )}
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={() => req.resolve(false)}>لأ</button>
-          <button className="btn danger" autoFocus={!req.word} disabled={!ready} onClick={() => req.resolve(true)}>{g('أيوه، كمّلي')}</button>
+          <button className="btn danger" autoFocus={!req.word} disabled={!ready} onClick={() => req.resolve(true)}>أيوه، كمّل</button>
         </div>
       </div>
     </Overlay>

@@ -4,7 +4,7 @@ import { randomSecret } from './utils'
 
 /**
  * Sample data so the app is alive on first open.
- * Companies and people here are placeholders; Settings → "ابدئي من الصفر" wipes them.
+ * Companies and people here are placeholders; Settings → "ابدأ من الصفر" wipes them.
  */
 export function buildSeed() {
   const now = new Date()

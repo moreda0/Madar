@@ -14,7 +14,7 @@ export interface User {
   email?: string // used to sign in when sync is on
   waOptIn?: boolean // send my alerts on WhatsApp (needs sync + the madar-whatsapp function)
   waSince?: string // only alerts from this moment on
-  gender?: 'f' | 'm' // how the app speaks to this person, feminine when not set
+  gender?: 'f' | 'm' // how alerts speak about this person, masculine when not set
   initials: string
 }
 

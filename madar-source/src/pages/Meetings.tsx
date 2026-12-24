@@ -10,7 +10,6 @@ import { fmtDay, fmtDuration, fmtTime, fromLocalInput, PRIORITY_LABEL, toLocalIn
 import { CompanyTag, Empty, Overlay } from '../components/ui'
 import { TaskRow } from '../components/TaskRow'
 import { Icon } from '../components/Icon'
-import { g } from '../lib/words'
 
 const SOURCE_LABEL: Record<MeetingSource, string> = { live: 'متسجل في مدار', upload: 'تسجيل مرفوع', text: 'نص', whatsapp: 'من الواتساب' }
 
@@ -57,21 +56,21 @@ export function Meetings() {
   return (
     <div className="stack" style={{ gap: 18, maxWidth: 920 }}>
       <div className="page-head">
-        <div className="soft" style={{ fontSize: 14, flex: 1, minWidth: 220 }}>{g('سجّلي الاجتماع أو المكالمة، ومدار يطلّع المحضر ويوزع المهام على كل واحد.')}</div>
+        <div className="soft" style={{ fontSize: 14, flex: 1, minWidth: 220 }}>سجّل الاجتماع أو المكالمة، ومدار يطلّع المحضر ويوزع المهام على كل واحد.</div>
         <button className="btn primary" onClick={start}><Icon name="mic" size={18} /> اجتماع جديد</button>
       </div>
       {hasDraft && !creating && (
         <div className="card row wrap" style={{ borderColor: 'var(--amber)' }}>
           <Icon name="mic" />
           <span style={{ flex: 1, minWidth: 180 }}>فيه اجتماع لسه متحفظش، كل اللي اتسجل منه موجود على الجهاز ده.</span>
-          <button className="btn sm" onClick={start}>{g('كمّلي عليه')}</button>
+          <button className="btn sm" onClick={start}>كمّل عليه</button>
         </div>
       )}
 
       {list.length === 0 && (
         <div className="card">
           <Empty icon="mic" title="لسه مفيش اجتماعات">
-            <div className="muted" style={{ fontSize: 13, maxWidth: 380 }}>{g('دوسي "اجتماع جديد" وسجّلي، أو ارفعي تسجيل مكالمة، أو ابعتي التسجيل لـ Instinct على الواتساب.')}</div>
+            <div className="muted" style={{ fontSize: 13, maxWidth: 380 }}>{'دوس "اجتماع جديد" وسجّل، أو ارفع تسجيل مكالمة، أو ابعت التسجيل لـ Instinct على الواتساب.'}</div>
           </Empty>
         </div>
       )}
@@ -130,7 +129,7 @@ function MeetingView({ meeting: m, onClose }: { meeting: Meeting; onClose: () =>
           <span className="muted num" style={{ fontSize: 13 }}>{fmtDay(m.at)} · {fmtTime(m.at)}{m.durationMin ? ` · ${fmtDuration(m.durationMin)}` : ''}</span>
           <span className="spacer" />
           {canDelete && (
-            <button className="btn ghost icon" aria-label={g('امسحي الاجتماع')} onClick={async () => { if (await ask('نمسح الاجتماع ده؟ المهام اللي طلعت منه هتفضل موجودة.')) { removeMeeting(m.id); onClose() } }}>
+            <button className="btn ghost icon" aria-label="امسح الاجتماع" onClick={async () => { if (await ask('نمسح الاجتماع ده؟ المهام اللي طلعت منه هتفضل موجودة.')) { removeMeeting(m.id); onClose() } }}>
               <Icon name="trash" />
             </button>
           )}
@@ -162,8 +161,8 @@ function MeetingView({ meeting: m, onClose }: { meeting: Meeting; onClose: () =>
         </section>
 
         <div className="row wrap" style={{ gap: 8 }}>
-          <button className="btn sm" onClick={copy}><Icon name="list" size={16} />{g(' انسخي المحضر')}</button>
-          <a className="btn sm" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Icon name="whatsapp" size={16} />{g(' ابعتيه واتساب')}</a>
+          <button className="btn sm" onClick={copy}><Icon name="list" size={16} />{' انسخ المحضر'}</button>
+          <a className="btn sm" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Icon name="whatsapp" size={16} />{' ابعته واتساب'}</a>
         </div>
 
         {m.transcript && (
@@ -250,7 +249,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const startRec = async () => {
     setError('')
     let stream: MediaStream
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { setError(g('اسمحي للمايك من إعدادات المتصفح وجربي تاني.')); return }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { setError('اسمح للمايك من إعدادات المتصفح وجرب تاني.'); return }
     try { recorder.current = new MeetingRecorder(stream) } catch { stream.getTracks().forEach((t) => t.stop()); setError('المتصفح ده مش بيسجّل صوت.'); return }
     setTranscript('')
     setParts([])
@@ -294,9 +293,9 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     const text = transcript.trim()
     // a recording already written down (or an older draft that has its text) isn't sent again
     const audio = mode === 'upload' ? (file ? [file] : []) : mode === 'live' && text.length < 20 ? parts : []
-    if (mode === 'upload' && !file) { setError(g('اختاري ملف التسجيل الأول.')); return }
-    if (file && mode === 'upload' && file.size > 100 * 1024 * 1024) { setError(g('الملف كبير أوي (أقصى حاجة 100 ميجا). قسميه أو صغّري جودته.')); return }
-    if (!audio.length && text.length < 20) { setError(mode === 'live' ? 'لسه مفيش كلام متسجل.' : g('اكتبي أو الصقي كلام الاجتماع الأول.')); return }
+    if (mode === 'upload' && !file) { setError('اختار ملف التسجيل الأول.'); return }
+    if (file && mode === 'upload' && file.size > 100 * 1024 * 1024) { setError('الملف كبير أوي (أقصى حاجة 100 ميجا). قسمه أو صغّر جودته.'); return }
+    if (!audio.length && text.length < 20) { setError(mode === 'live' ? 'لسه مفيش كلام متسجل.' : 'اكتب أو الصق كلام الاجتماع الأول.'); return }
     setProgress(0)
     setStep('working')
     try {
@@ -344,7 +343,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   if (!companies.length)
     return (
       <Overlay onClose={onClose} label="اجتماع جديد">
-        <Empty icon="building" title={g('ضيفي شركة الأول من الهيكل التنظيمي')} />
+        <Empty icon="building" title="ضيف شركة الأول من الهيكل التنظيمي" />
       </Overlay>
     )
 
@@ -352,9 +351,9 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     <Overlay onClose={() => { if (!recording) close() }} kind="drawer" label="اجتماع جديد">
       <div className="stack" style={{ gap: 16 }}>
         <div className="row">
-          <h2 style={{ fontSize: 20 }}>{step === 'review' ? g('راجعي المحضر والمهام') : 'اجتماع جديد'}</h2>
+          <h2 style={{ fontSize: 20 }}>{step === 'review' ? 'راجع المحضر والمهام' : 'اجتماع جديد'}</h2>
           <span className="spacer" />
-          {hasWork && !recording && step !== 'working' && <button className="btn ghost sm" onClick={startOver}>{g('ابدئي من الأول')}</button>}
+          {hasWork && !recording && step !== 'working' && <button className="btn ghost sm" onClick={startOver}>ابدأ من الأول</button>}
           <button className="btn ghost icon" onClick={close} aria-label="إغلاق"><Icon name="close" /></button>
         </div>
 
@@ -368,7 +367,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
               </label>
             )}
             <div className="seg" role="group" aria-label="طريقة التسجيل" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
-              {([['live', 'mic', g('سجّلي دلوقتي')], ['upload', 'upload', g('ارفعي تسجيل')], ['text', 'edit', g('الصقي النص')]] as const).map(([k, icon, label]) => (
+              {([['live', 'mic', 'سجّل دلوقتي'], ['upload', 'upload', 'ارفع تسجيل'], ['text', 'edit', 'الصق النص']] as const).map(([k, icon, label]) => (
                 <button key={k} className={mode === k ? 'on' : ''} aria-pressed={mode === k} disabled={recording || step === 'working'} onClick={() => { setMode(k); setError('') }}>
                   <Icon name={icon} size={14} /> {label}
                 </button>
@@ -384,12 +383,12 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
 
             {mode === 'live' && (
               <div className="card rec-card">
-                <button className={`rec-btn ${recording ? 'on' : ''}`} onClick={recording ? stopRec : startRec} disabled={step === 'working' || (!recording && mustTell)} aria-label={recording ? g('وقّفي التسجيل') : g('ابدئي التسجيل')}>
+                <button className={`rec-btn ${recording ? 'on' : ''}`} onClick={recording ? stopRec : startRec} disabled={step === 'working' || (!recording && mustTell)} aria-label={recording ? 'وقّف التسجيل' : 'ابدأ التسجيل'}>
                   <Icon name={recording ? 'close' : 'mic'} size={30} />
                 </button>
                 <div className="num" style={{ fontSize: 22, fontWeight: 600 }}>{recording ? `${String(Math.floor(elapsed / 60)).padStart(2, '0')}:${String(elapsed % 60).padStart(2, '0')}` : parts.length || transcript ? 'التسجيل خلص' : 'جاهزة'}</div>
                 <div className="muted" style={{ fontSize: 13, textAlign: 'center' }}>
-                  {recording ? 'بسمع… خلّي الموبايل أو اللابتوب قريب من اللي بيتكلموا.' : g('للمكالمات: افتحي السبيكر وسجّلي من هنا، أو ارفعي تسجيل المكالمة.')}
+                  {recording ? 'بسمع… خلّي الموبايل أو اللابتوب قريب من اللي بيتكلموا.' : 'للمكالمات: افتح السبيكر وسجّل من هنا، أو ارفع تسجيل المكالمة.'}
                 </div>
                 {transcript && !recording && (
                   <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={transcript} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
@@ -400,23 +399,23 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             {mode === 'upload' && (
               <label className="card upload-box">
                 <Icon name="upload" size={28} />
-                <span>{file ? file.name : g('اختاري تسجيل الاجتماع أو المكالمة')}</span>
+                <span>{file ? file.name : 'اختار تسجيل الاجتماع أو المكالمة'}</span>
                 <span className="muted" style={{ fontSize: 12 }}>mp3, m4a, wav, ogg, webm · لحد 100 ميجا</span>
                 <input type="file" accept="audio/*,video/mp4,video/webm,.m4a,.mp3,.wav,.ogg,.opus,.aac" className="sr-only" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
               </label>
             )}
 
             {mode === 'text' && (
-              <textarea className="textarea input" style={{ minHeight: 200 }} placeholder={g('الصقي هنا كلام الاجتماع أو ملاحظاتك عنه…')} value={transcript} onChange={(e) => setTranscript(e.target.value)} />
+              <textarea className="textarea input" style={{ minHeight: 200 }} placeholder="الصق هنا كلام الاجتماع أو ملاحظاتك عنه…" value={transcript} onChange={(e) => setTranscript(e.target.value)} />
             )}
 
             {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
             <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت مشفّر لخدمة Cloudflare. سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. التسجيل مش بيتحفظ في مدار بعد حفظ المحضر.</div>
 
             <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8 }}>
-              {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>{g('كمّلي يدوي')}</button>}
+              {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>كمّل يدوي</button>}
               <button className="btn primary" onClick={go} disabled={recording || step === 'working' || mustTell}>
-                <Icon name="sparkle" size={18} /> {step === 'working' ? (progress ? `بحوّل الكلام لنص… ${progress}%` : 'بكتب المحضر…') : g('طلّعي المحضر والمهام')}
+                <Icon name="sparkle" size={18} /> {step === 'working' ? (progress ? `بحوّل الكلام لنص… ${progress}%` : 'بكتب المحضر…') : 'طلّع المحضر والمهام'}
               </button>
             </div>
           </>
@@ -434,11 +433,11 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             <div className="row"><h3 className="muted">المهام</h3><span className="spacer" />
               <button className="btn sm ghost" onClick={() => setRows((r) => [...r, { key: uid('dt_'), on: true, title: '', description: '', assigneeId: me, dueAt: '', priority: 'medium' }])}><Icon name="plus" size={16} /> مهمة</button>
             </div>
-            {rows.length === 0 && <div className="muted" style={{ fontSize: 14 }}>{g('مطلعش مهام. تقدري تضيفي بإيدك.')}</div>}
+            {rows.length === 0 && <div className="muted" style={{ fontSize: 14 }}>مطلعش مهام. تقدر تضيف بإيدك.</div>}
             {rows.map((r) => (
               <div key={r.key} className={`card draft-task ${r.on ? '' : 'off'}`}>
                 <div className="row" style={{ gap: 10 }}>
-                  <input type="checkbox" checked={r.on} onChange={(e) => patchRow(r.key, { on: e.target.checked })} aria-label={g('ضيفي المهمة دي')} />
+                  <input type="checkbox" checked={r.on} onChange={(e) => patchRow(r.key, { on: e.target.checked })} aria-label="ضيف المهمة دي" />
                   <input className="input" style={{ flex: 1 }} value={r.title} onChange={(e) => patchRow(r.key, { title: e.target.value })} placeholder="المهمة" aria-label="المهمة" />
                 </div>
                 {r.description && <div className="muted" style={{ fontSize: 13, margin: '6px 28px 0 0' }}>{r.description}</div>}
@@ -457,13 +456,13 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             {transcript.trim() && (
               <label className="row" style={{ gap: 10, cursor: 'pointer', alignItems: 'flex-start', fontSize: 14 }}>
                 <input type="checkbox" checked={keepText} onChange={(e) => setKeepText(e.target.checked)} style={{ width: 20, height: 20, marginTop: 2, accentColor: 'var(--cyan-2)' }} />
-                <span>{g('احفظي كلام الاجتماع كله مع المحضر')}<span className="muted" style={{ display: 'block', fontSize: 12 }}>المحضر، والكلام لو اتحفظ، بيشوفهم صاحب الحساب ومديرين الشركة واللي كتب الاجتماع وكل واحد خد منه مهمة.</span></span>
+                <span>احفظ كلام الاجتماع كله مع المحضر<span className="muted" style={{ display: 'block', fontSize: 12 }}>المحضر، والكلام لو اتحفظ، بيشوفهم صاحب الحساب ومديرين الشركة واللي كتب الاجتماع وكل واحد خد منه مهمة.</span></span>
               </label>
             )}
 
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" onClick={() => setStep('capture')}>رجوع</button>
-              <button className="btn primary" onClick={save}><Icon name="check" size={18} />{g(' احفظي ووزّعي المهام')}</button>
+              <button className="btn primary" onClick={save}><Icon name="check" size={18} />{' احفظ ووزّع المهام'}</button>
             </div>
           </>
         )}

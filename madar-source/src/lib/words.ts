@@ -1,54 +1,5 @@
 import type { User } from './types'
 
-/**
- * The app speaks to people in Egyptian Arabic, feminine by default; anyone can switch to masculine
- * in their profile. Texts are written once, in the feminine, inside g`…`: for a masculine reader the
- * words below are swapped. Only the fixed text changes, never names or titles that people typed (the ${…} parts).
- */
-
-const MASC: Record<string, string> = {
-  أديكي: 'أديك', أضيفيها: 'أضيفها', إنتي: 'إنت', ابدئي: 'ابدأ', ابعتي: 'ابعت', ابعتيله: 'ابعتله', ابعتيلي: 'ابعتلي', ابعتيه: 'ابعته',
-  ابعتيها: 'ابعتها', اتأكدي: 'اتأكد', اتكلمي: 'اتكلم', احتجتي: 'احتجت', احفظي: 'احفظ', احفظيها: 'احفظها', اختاري: 'اختار', اخترتيش: 'اخترتش',
-  اخرجي: 'اخرج', ادخلي: 'ادخل', اربطي: 'اربط', ارجعي: 'ارجع', ارفضي: 'ارفض', ارفعي: 'ارفع', اسألي: 'اسأل', اسأليها: 'اسألها',
-  استخدمي: 'استخدم', استعملي: 'استعمل', استني: 'استنى', اسحبي: 'اسحب', اسمحي: 'اسمح', اسمعي: 'اسمع', اضغطي: 'اضغط', اطبعيه: 'اطبعه',
-  اطلبي: 'اطلب', اعتمدي: 'اعتمد', اعرضيه: 'اعرضه', اعملي: 'اعمل', افتحي: 'افتح', افتحيه: 'افتحه', افتحيها: 'افتحها', افصلي: 'افصل',
-  اقترحي: 'اقترح', اقفلي: 'اقفل', اكبسي: 'اكبس', اكتبي: 'اكتب', اكتبيه: 'اكتبه', الصقي: 'الصق', امسحي: 'امسح', امنعي: 'امنع',
-  انتي: 'انت', انسخي: 'انسخ', بتسجّلي: 'بتسجّل', بتشوفيهم: 'بتشوفهم', بتفتحيه: 'بتفتحه', بتكملي: 'بتكمل', بصي: 'بص', بقيتي: 'بقيت',
-  تأكدي: 'تأكد', تبعتيها: 'تبعتها', تجربي: 'تجرب', تحبي: 'تحب', تختاري: 'تختار', تردي: 'ترد', تسجلي: 'تسجل', تشوفي: 'تشوف',
-  تضيفي: 'تضيف', تعملي: 'تعمل', تغيّري: 'تغيّر', تفتحيها: 'تفتحها', تقدري: 'تقدر', تقفلي: 'تقفل', تكوني: 'تكون', تمسحي: 'تمسح',
-  تنسيش: 'تنساش', ثبّتي: 'ثبّت', جربي: 'جرب', حاضرة: 'حاضر', حدّثي: 'حدّث', حطي: 'حط', حطيه: 'حطه', خدي: 'خد',
-  خرجتي: 'خرجت', خلصتي: 'خلصت', داخلة: 'داخل', دخلتي: 'دخلت', دوري: 'دوّر', دوسي: 'دوس', راجعي: 'راجع', راجعيه: 'راجعه',
-  رجّعي: 'رجّع', رجّعيها: 'رجّعها', ردي: 'رد', رفعتيه: 'رفعته', ركزي: 'ركز', روحي: 'روح', زامني: 'زامن', ساعديني: 'ساعدني',
-  سامعاكي: 'سامعك', سجلتي: 'سجلت', سجلتيش: 'سجلتش', سجلي: 'سجل', سجليها: 'سجلها', سجّلي: 'سجّل', سيبيه: 'سيبه', شغّلي: 'شغّل',
-  شوفي: 'شوف', شيلي: 'شيل', صغّري: 'صغّر', ضيفي: 'ضيف', ضيفيه: 'ضيفه', طلّعي: 'طلّع', عايزة: 'عايز', عدّلي: 'عدّل',
-  علقيه: 'علقه', عليكي: 'عليك', علّمي: 'علّم', غيّري: 'غيّر', فاحفظيها: 'فاحفظها', فعّلي: 'فعّل', فعّليها: 'فعّلها', فكّريني: 'فكّرني',
-  قريتي: 'قريت', قسميه: 'قسمه', قولي: 'قول', قوليلي: 'قولي', قوليها: 'قولها', قيّمكيش: 'قيّمكش', قيّمي: 'قيّم', كمّلي: 'كمّل',
-  ليكي: 'ليك', متأكدة: 'متأكد', متنسيش: 'متنساش', نزّلي: 'نزّل', هتبقي: 'هتبقى', هتشتغلي: 'هتشتغل', هنوريكي: 'هنوريك', وانتي: 'وانت',
-  وزّعي: 'وزّع', وقفي: 'وقف', وقّفي: 'وقّف',
-}
-/** words that are only about the reader in these phrases */
-const PHRASES: [string, string][] = [['متسجلة دخول', 'متسجل دخول'], ['محتاجة إيه', 'محتاج إيه'], ['شغالة عليها دلوقتي', 'شغال عليها دلوقتي'], ['صاحبة مدار', 'صاحب مدار'], ['مش متضافة', 'مش متضاف'], ['شايفة', 'شايف']]
-
-let masculine = false
-export const setReader = (u?: Pick<User, 'gender'>) => { masculine = u?.gender === 'm' }
-
-const WORD = /[\u0621-\u0652]+/g
-export const toMasculine = (s: string) =>
-  PHRASES.reduce((x, [f, m]) => x.replaceAll(f, m), s).replace(WORD, (w) => {
-    if (MASC[w]) return MASC[w]
-    // "وابعتي", "فاكتبي": the little joining letter stays
-    const rest = w.slice(1)
-    return /^[وف]/.test(w) && MASC[rest] ? w[0] + MASC[rest] : w
-  })
-
-/** g`…${name}…` or g('…') */
-export function g(text: string | TemplateStringsArray, ...values: unknown[]): string {
-  const fix = (s: string) => (masculine ? toMasculine(s) : s)
-  if (typeof text === 'string') return fix(text)
-  return text.reduce((out, part, i) => out + fix(part) + (i < values.length ? String(values[i] ?? '') : ''), '')
-}
-
-/** Text written for someone else (their alert): f by default, like the app */
-export const forUser = (u: Pick<User, 'gender'> | undefined, f: string, m: string) => (u?.gender === 'm' ? m : f)
-/** What someone did ("كلّفتك" / "كلّفك"): the general form until they choose */
+/** What a person did, in someone else's alert ("كلّفتك" / "كلّفك"). Masculine unless Org > Team says otherwise.
+ *  The reader is always spoken to in the masculine */
 export const did = (u: Pick<User, 'gender'> | undefined, f: string, m: string) => (u?.gender === 'f' ? f : m)

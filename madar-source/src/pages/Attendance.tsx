@@ -10,14 +10,13 @@ import { fmtDay, fmtDuration, fmtShortDate, fmtTime, fromLocalInput, haversine, 
 import { Avatar, CompanyTag, Overlay } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { LeavesCard } from '../components/Leaves'
-import { g } from '../lib/words'
 
 const METHOD_LABEL: Record<CheckMethod, string> = { qr: 'كود', gps: 'موقع', manual: 'يدوي', odoo: 'أودو' }
 
 function getPosition(): Promise<GeolocationPosition> {
   return new Promise((res, rej) => {
     if (!navigator.geolocation) return rej(new Error('الجهاز ده مش بيدعم تحديد الموقع'))
-    navigator.geolocation.getCurrentPosition(res, (e) => rej(new Error(e.code === 1 ? 'محتاجين إذن الموقع عشان نسجل الحضور' : g('مش قادرين نحدد موقعك، جربي تاني'))), {
+    navigator.geolocation.getCurrentPosition(res, (e) => rej(new Error(e.code === 1 ? 'محتاجين إذن الموقع عشان نسجل الحضور' : 'مش قادرين نحدد موقعك، جرب تاني')), {
       enableHighAccuracy: true,
       timeout: 15000,
       maximumAge: 0,
@@ -64,7 +63,7 @@ export function Attendance() {
   const planned = plan ?? suggested
 
   if (!company)
-    return <div className="card"><p className="soft">{g('ضيفي شركة الأول من الهيكل التنظيمي عشان تقدري تسجلي حضور.')}</p></div>
+    return <div className="card"><p className="soft">ضيف شركة الأول من الهيكل التنظيمي عشان تقدر تسجل حضور.</p></div>
 
   const role = roleIn(memberships, me, company.id)
   const today = shiftOf(company, new Date()).day
@@ -92,7 +91,7 @@ export function Attendance() {
     if (!company.geofence) return { location: here }
     const d = haversine(here, company.geofence)
     const inside = d <= company.geofence.radius + Math.min(here.accuracy, 100)
-    if (!inside && company.strictGeofence) throw new Error(g`المسافة بينك وبين ${company.geofence.label || 'مقر الشركة'} حوالي ${d} متر. لازم تكوني جوه ${company.geofence.radius} متر.`)
+    if (!inside && company.strictGeofence) throw new Error(`المسافة بينك وبين ${company.geofence.label || 'مقر الشركة'} حوالي ${d} متر. لازم تكون جوه ${company.geofence.radius} متر.`)
     return { location: here, distanceM: d, insideFence: inside }
   }
 
@@ -107,8 +106,8 @@ export function Attendance() {
   const onScanned = async (text: string) => {
     setError('')
     const res = await checkCode(company, text)
-    if (res === 'bad') { setError(g('الكود ده مش بتاع الشركة دي أو اتغير. اطلبي الكود الجديد من المدير.')); return false }
-    if (res === 'locked') { setError(g('محاولات كتير غلط. استني عشر دقايق وجربي تاني.')); return false }
+    if (res === 'bad') { setError('الكود ده مش بتاع الشركة دي أو اتغير. اطلب الكود الجديد من المدير.'); return false }
+    if (res === 'locked') { setError('محاولات كتير غلط. استنى عشر دقايق وجرب تاني.'); return false }
     let where: Awaited<ReturnType<typeof locate>> = {}
     // a photo of the code sent to someone at home isn't enough when the company has a place
     if (company.geofence) {
@@ -144,9 +143,9 @@ export function Attendance() {
           <Icon name="alert" />
           <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ fontWeight: 600 }}>فيه يوم من غير انصراف: {fmtDay(forgotten.checkInAt)}</div>
-            <div className="soft" style={{ fontSize: 13 }}>الحضور كان <span className="num">{fmtTime(forgotten.checkInAt)}</span>{g('. سجلي ميعاد الانصراف عشان اليوم يتحسب صح.')}</div>
+            <div className="soft" style={{ fontSize: 13 }}>الحضور كان <span className="num">{fmtTime(forgotten.checkInAt)}</span>. سجل ميعاد الانصراف عشان اليوم يتحسب صح.</div>
           </div>
-          <button className="btn" onClick={() => setFixing(forgotten)}>{g('سجلي الميعاد')}</button>
+          <button className="btn" onClick={() => setFixing(forgotten)}>سجل الميعاد</button>
         </div>
       )}
 
@@ -161,20 +160,20 @@ export function Attendance() {
               <button className="big-check" disabled={busy} onClick={() => (method === 'gps' ? doGps() : setScanOpen(true))}>
                 <span>
                   <Icon name={method === 'gps' ? 'pin' : 'qr'} size={34} stroke={2} style={{ display: 'block', margin: '0 auto 6px' }} />
-                  {busy ? 'بنحدد موقعك…' : g('سجلي حضور')}
+                  {busy ? 'بنحدد موقعك…' : 'سجل حضور'}
                 </span>
               </button>
               <div className="soft" style={{ fontSize: 13 }}>
                 {method === 'gps'
                   ? company.geofence ? `هنتأكد إنك في ${company.geofence.label || 'المقر'} (نطاق ${company.geofence.radius} متر)` : 'هنسجل موقعك الحالي مع الحضور'
-                  : g('امسحي الكود المتعلق في الشركة أو اكتبيه')}
+                  : 'امسح الكود المتعلق في الشركة أو اكتبه'}
               </div>
               {error && <div className="tone-late" style={{ fontSize: 14 }} role="alert">{error}</div>}
               {fromOdoo.length > 0 && (
                 <div className="soft" style={{ fontSize: 13 }}>
                   أودو سجّل حضورك النهارده <span className="num">{fmtTime(fromOdoo[0].checkInAt)}</span>{fromOdoo[0].late ? ' (متأخر)' : ''}
                   {fromOdoo.at(-1)!.checkOutAt ? <> وانصرافك <span className="num">{fmtTime(fromOdoo.at(-1)!.checkOutAt!)}</span>{fromOdoo.at(-1)!.earlyLeave ? ' (بدري)' : ''}</> : null}
-                  {g('. سجلي هنا بس لو عايزة تختاري خطة اليوم.')}
+                  . سجل هنا بس لو عايز تختار خطة اليوم.
                 </div>
               )}
             </>
@@ -182,9 +181,9 @@ export function Attendance() {
             <>
               <CompanyTag company={company} />
               <div style={{ fontFamily: 'var(--display)', fontSize: 40, fontWeight: 700 }} className="num">{fmtDuration(workedMins)}</div>
-              <div className="soft">{g('حاضرة من ')}<span className="num">{fmtTime(open.checkInAt)}</span> · {open.method === 'qr' ? 'بالكود' : 'بالموقع'}{open.late ? ' · متأخر' : ''}</div>
+              <div className="soft">{'حاضر من '}<span className="num">{fmtTime(open.checkInAt)}</span> · {open.method === 'qr' ? 'بالكود' : 'بالموقع'}{open.late ? ' · متأخر' : ''}</div>
               <button className="big-check out" onClick={() => setOutOpen(true)}>
-                <span><Icon name="logout" size={34} stroke={2} style={{ display: 'block', margin: '0 auto 6px' }} />{g('سجلي انصراف')}</span>
+                <span><Icon name="logout" size={34} stroke={2} style={{ display: 'block', margin: '0 auto 6px' }} />سجل انصراف</span>
               </button>
             </>
           )}
@@ -192,11 +191,11 @@ export function Attendance() {
 
         <div className="card stack">
           <div className="card-head" style={{ marginBottom: 4 }}>
-            <h3>{open ? 'خطة النهارده' : g('هتشتغلي على إيه النهارده؟')}</h3>
+            <h3>{open ? 'خطة النهارده' : 'هتشتغل على إيه النهارده؟'}</h3>
             <span className="spacer" />
             <span className="num muted">{open ? `${plannedTasks.filter((t) => t.status === 'done').length}/${plannedTasks.length}` : planned.length}</span>
           </div>
-          {!open && myTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{g('مفيش مهام مفتوحة عليكي في ')}{company.short}</span>}
+          {!open && myTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{'مفيش مهام مفتوحة عليك في '}{company.short}</span>}
           {!open && myTasks.map((t) => {
             const on = planned.includes(t.id)
             return (
@@ -207,7 +206,7 @@ export function Attendance() {
               </label>
             )
           })}
-          {open && plannedTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{g('ما اخترتيش مهام مع الحضور')}</span>}
+          {open && plannedTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>ما اخترتش مهام مع الحضور</span>}
           {open && plannedTasks.map((t) => (
             <div key={t.id} className="row">
               <button className={`check ${t.status === 'done' ? 'on' : ''}`} aria-pressed={t.status === 'done'} aria-label={t.title} onClick={() => updateTask(t.id, { status: t.status === 'done' ? 'doing' : 'done' }, me)}>
@@ -216,14 +215,14 @@ export function Attendance() {
               <span style={{ flex: 1, textDecoration: t.status === 'done' ? 'line-through' : 'none', color: t.status === 'done' ? 'var(--muted)' : undefined }}>{t.title}</span>
             </div>
           ))}
-          {!open && <div className="muted" style={{ fontSize: 12 }}>{g('المهام دي هتتربط بيوم الحضور، وفي الانصراف هنوريكي خلصتي منها كام.')}</div>}
+          {!open && <div className="muted" style={{ fontSize: 12 }}>المهام دي هتتربط بيوم الحضور، وفي الانصراف هنوريك خلصت منها كام.</div>}
         </div>
       </div>
 
       {role && role !== 'employee' && (
         <div className="card">
           <div className="card-head"><h3>{seesAll(role) ? 'الفريق' : 'فريقي'} النهارده · {company.short}</h3></div>
-          {!team.length && <span className="muted" style={{ fontSize: 14 }}>{g('لسه مفيش حد تابع ليكي هنا.')}</span>}
+          {!team.length && <span className="muted" style={{ fontSize: 14 }}>لسه مفيش حد تابع ليك هنا.</span>}
           <div className="tbl-wrap">
             <table className="tbl">
               <thead><tr><th>الاسم</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>الطريقة</th><th>خطة اليوم</th><th><span className="sr-only">إجراءات</span></th></tr></thead>
@@ -258,7 +257,7 @@ export function Attendance() {
 
       {history.length > 0 && (
         <div className="card">
-          <div className="card-head"><h3>{g('سجلي')}</h3></div>
+          <div className="card-head"><h3>سجل</h3></div>
           <div className="tbl-wrap">
             <table className="tbl">
               <thead><tr><th>اليوم</th><th>الشركة</th><th>من</th><th>لـ</th><th>المدة</th></tr></thead>
@@ -329,7 +328,7 @@ function FixCheckout({ rec, company, name, onClose, onSave }: { rec: AttendanceR
         <div className="muted" style={{ fontSize: 13 }}>هيظهر في السجل إنه متسجل بعدين.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary" disabled={!ok}>{g('احفظي')}</button>
+          <button className="btn primary" disabled={!ok}>احفظ</button>
         </div>
       </form>
     </Overlay>
@@ -353,7 +352,7 @@ function CheckoutModal({ planned, done, mins, onClose, onConfirm }: { planned: n
         </label>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button className="btn ghost" onClick={onClose}>لسه</button>
-          <button className="btn primary" onClick={() => onConfirm(note.trim() || undefined)}>{g('سجلي الانصراف')}</button>
+          <button className="btn primary" onClick={() => onConfirm(note.trim() || undefined)}>سجل الانصراف</button>
         </div>
       </div>
     </Overlay>
@@ -367,7 +366,7 @@ function QrModal({ company, onClose }: { company: Company; onClose: () => void }
   const secret = company.qrSecret ?? fetched
   useEffect(() => { if (!company.qrSecret) companyQr(company.id).then(setFetched) }, [company])
   const rotate = async () => {
-    if (!(await ask(g('الكود القديم هيبطل يشتغل. كمّلي؟')))) return
+    if (!(await ask('الكود القديم هيبطل يشتغل. كمّل؟'))) return
     if (company.qrSecret) rotateLocal(company.id)
     else setFetched((await companyQr(company.id, true)) ?? fetched)
   }
@@ -386,10 +385,10 @@ function QrModal({ company, onClose }: { company: Company; onClose: () => void }
         <div className="qr-box">{src && <img src={src} alt={`كود QR لحضور ${company.name}`} />}</div>
         <div className="soft">أو الكود اليدوي</div>
         <div className="num" style={{ fontSize: 30, letterSpacing: 6, fontWeight: 700 }}>{secret ? shortCode(secret) : '…'}</div>
-        <p className="muted" style={{ fontSize: 13, margin: 0 }}>{g('اطبعيه وعلقيه عند الباب، أو اعرضيه على شاشة. لو حد صوّره وبعته لحد برة، غيّري الكود.')}</p>
+        <p className="muted" style={{ fontSize: 13, margin: 0 }}>اطبعه وعلقه عند الباب، أو اعرضه على شاشة. لو حد صوّره وبعته لحد برة، غيّر الكود.</p>
         <div className="row">
-          <a className="btn" href={src} download={`madar-qr-${company.short}.png`}><Icon name="download" size={18} />{g(' نزّلي الصورة')}</a>
-          <button className="btn danger" disabled={!secret} onClick={rotate}><Icon name="refresh" size={18} />{g(' غيّري الكود')}</button>
+          <a className="btn" href={src} download={`madar-qr-${company.short}.png`}><Icon name="download" size={18} />{' نزّل الصورة'}</a>
+          <button className="btn danger" disabled={!secret} onClick={rotate}><Icon name="refresh" size={18} />{' غيّر الكود'}</button>
         </div>
       </div>
     </Overlay>
@@ -430,7 +429,7 @@ function ScanModal({ onClose, onCode, error }: { onClose: () => void; onCode: (v
         }
         loop()
       })
-      .catch(() => setCamErr(g('مش قادرين نفتح الكاميرا. اكتبي الكود بإيدك.')))
+      .catch(() => setCamErr('مش قادرين نفتح الكاميرا. اكتب الكود بإيدك.'))
     return () => {
       stopped = true
       clearTimeout(raf)
@@ -439,17 +438,17 @@ function ScanModal({ onClose, onCode, error }: { onClose: () => void; onCode: (v
   }, [supported])
 
   return (
-    <Overlay onClose={onClose} label={g('امسحي كود الحضور')}>
+    <Overlay onClose={onClose} label="امسح كود الحضور">
       <div className="stack" style={{ gap: 14 }}>
         <div className="row">
-          <h2>{g('امسحي كود الحضور')}</h2>
+          <h2>امسح كود الحضور</h2>
           <span className="spacer" />
           <button className="btn ghost icon" onClick={onClose} aria-label="إغلاق"><Icon name="close" /></button>
         </div>
         {supported && !camErr ? (
           <div className="scanner"><video ref={videoRef} playsInline muted /></div>
         ) : (
-          <div className="muted" style={{ fontSize: 14 }}>{camErr || g('المتصفح ده مش بيقرا QR بالكاميرا، اكتبي الكود اللي تحت الصورة.')}</div>
+          <div className="muted" style={{ fontSize: 14 }}>{camErr || 'المتصفح ده مش بيقرا QR بالكاميرا، اكتب الكود اللي تحت الصورة.'}</div>
         )}
         <form className="row" onSubmit={async (e) => { e.preventDefault(); setChecking(true); await onCode(manual); setChecking(false) }}>
           <input className="input num" value={manual} onChange={(e) => setManual(e.target.value)} placeholder="الكود (6 حروف)" aria-label="الكود اليدوي" style={{ letterSpacing: 3 }} />

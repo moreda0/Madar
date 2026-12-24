@@ -9,7 +9,6 @@ import { Empty } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PushCard } from '../components/PushCard'
 import { syncOn } from '../components/Sync'
-import { g } from '../lib/words'
 
 const KIND: Record<NotificationKind, { icon: string; color: string; label: string }> = {
   assigned: { icon: 'user', color: '#8B4CA8', label: 'تكليف' },
@@ -50,13 +49,13 @@ export function Notifications() {
           <button className={onlyUnread ? 'on' : ''} onClick={() => setOnlyUnread(true)}>اللي ما اتقراش</button>
         </div>
         <span className="spacer" />
-        <button className="btn sm" onClick={() => markAllRead(me)}><Icon name="check" size={16} />{g(' علّمي الكل مقروء')}</button>
-        <button className="btn ghost sm" onClick={() => clearRead(me)}>{g('امسحي المقروء')}</button>
+        <button className="btn sm" onClick={() => markAllRead(me)}><Icon name="check" size={16} />{' علّم الكل مقروء'}</button>
+        <button className="btn ghost sm" onClick={() => clearRead(me)}>امسح المقروء</button>
       </div>
 
       <PushCard />
 
-      {list.length === 0 && <div className="card"><Empty icon="bell" title={onlyUnread ? g('قريتي كل حاجة') : 'مفيش تنبيهات'} /></div>}
+      {list.length === 0 && <div className="card"><Empty icon="bell" title={onlyUnread ? 'قريت كل حاجة' : 'مفيش تنبيهات'} /></div>}
       {[{ t: 'النهارده', items: today }, { t: 'قبل كده', items: earlier }].map((g) =>
         g.items.length ? (
           <section key={g.t} className="stack">
@@ -99,7 +98,7 @@ export function Notifications() {
           <Icon name="whatsapp" size={28} style={{ color: 'var(--green)' }} />
           <div style={{ flex: 1, minWidth: 200 }}>
             <div style={{ fontWeight: 600 }}>التنبيهات على واتساب</div>
-            <div className="soft" style={{ fontSize: 13 }}>{g('اكتبي رقمك وفعّليها من الإعدادات، والتنبيه يوصلك بأزرار، وردك هناك يحدّث المهمة هنا.')}</div>
+            <div className="soft" style={{ fontSize: 13 }}>اكتب رقمك وفعّلها من الإعدادات، والتنبيه يوصلك بأزرار، وردك هناك يحدّث المهمة هنا.</div>
           </div>
           <Icon name="chevron" size={18} className="muted" />
         </Link>

@@ -8,7 +8,6 @@ import { Tasks } from './pages/Tasks'
 import { FirstUpload, NewPassword, syncOn } from './components/Sync'
 import { ErrorBoundary } from './components/ErrorBoundary'
 import { isBlocked, useIsOwner, useSync } from './lib/sync'
-import { setReader } from './lib/words'
 
 // the first two screens come with the app; the rest load when opened (and the service worker keeps them)
 const Attendance = lazy(() => import('./pages/Attendance').then((m) => ({ default: m.Attendance })))
@@ -33,14 +32,12 @@ function OwnerOnly({ children }: { children: ReactNode }) {
 export default function App() {
   const me = useMe()
   const sync = useSync()
-  setReader(me)
   if (syncOn() && sync.recovery) return <NewPassword />
   if (syncOn() && sync.needsFirstUpload) return <FirstUpload />
   if (!me || (syncOn() && (sync.status === 'signed-out' || isBlocked(sync.role)))) return <Login />
   return (
     <ErrorBoundary>
-    {/* a different way of speaking redraws every text */}
-    <Router key={me.gender ?? 'f'}>
+    <Router>
       <Routes>
         <Route element={<Layout />}>
           <Route index element={<Today />} />

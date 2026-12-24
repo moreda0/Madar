@@ -9,7 +9,6 @@ import { TaskRow } from '../components/TaskRow'
 import { Empty, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { PushCard } from '../components/PushCard'
-import { g } from '../lib/words'
 
 const byUrgency = (a: Task, b: Task) =>
   (a.dueAt ? new Date(a.dueAt).getTime() : Infinity) - (b.dueAt ? new Date(b.dueAt).getTime() : Infinity) ||
@@ -57,16 +56,16 @@ export function Today() {
 
       <div className="grid grid-3">
         <div className="card glow row span-2" style={{ gap: 16 }}>
-          <Ring value={groups.doneToday.length} total={todayTotal} label={g`خلصتي ${groups.doneToday.length} من ${todayTotal}`} />
+          <Ring value={groups.doneToday.length} total={todayTotal} label={`خلصت ${groups.doneToday.length} من ${todayTotal}`} />
           <div className="stack" style={{ gap: 6 }}>
             <span style={{ fontFamily: 'var(--display)', fontSize: 18, fontWeight: 600 }}>
               {todayTotal - groups.doneToday.length === 0 ? 'يومك خالص، برافو!' : `فاضلك ${todayTotal - groups.doneToday.length} مهام النهارده`}
             </span>
             <span className="soft" style={{ fontSize: 14 }}>
-              {groups.late.length > 0 ? g`${groups.late.length} منهم متأخرين، ابدئي بـ "${groups.late[0].title}"` : groups.today[0] ? `اللي جاي: ${groups.today[0].title}` : 'مفيش حاجة متأخرة'}
+              {groups.late.length > 0 ? `${groups.late.length} منهم متأخرين، ابدأ بـ "${groups.late[0].title}"` : groups.today[0] ? `اللي جاي: ${groups.today[0].title}` : 'مفيش حاجة متأخرة'}
             </span>
             <span style={{ fontSize: 13, color: myOpenShift ? 'var(--green-2)' : 'var(--muted)' }}>
-              {myOpenShift ? g`حاضرة من ${fmtTime(myOpenShift.checkInAt)}` : <Link to="/attendance">{g('لسه ما سجلتيش حضور')}</Link>}
+              {myOpenShift ? `حاضر من ${fmtTime(myOpenShift.checkInAt)}` : <Link to="/attendance">لسه ما سجلتش حضور</Link>}
             </span>
           </div>
         </div>
@@ -86,8 +85,8 @@ export function Today() {
           <Section title="من غير ميعاد" tasks={groups.undated} />
           {mine.length === 0 && (
             <div className="card">
-              <Empty icon="tasks" title={g('مفيش مهام عليكي لسه')}>
-                <button className="btn primary" onClick={() => openNewTask()}><Icon name="plus" />{g(' ضيفي أول مهمة')}</button>
+              <Empty icon="tasks" title="مفيش مهام عليك لسه">
+                <button className="btn primary" onClick={() => openNewTask()}><Icon name="plus" />{' ضيف أول مهمة'}</button>
               </Empty>
             </div>
           )}
@@ -110,7 +109,7 @@ export function Today() {
                   <span className="cdot" style={{ background: c.color, boxShadow: `0 0 10px ${c.color}`, width: 10, height: 10 }} />
                   <h3>{c.name}</h3>
                   <span className="spacer" />
-                  <button className="btn ghost sm" onClick={() => useUI.getState().setCompanyFilter(c.id)}>{g('ركزي عليها')}</button>
+                  <button className="btn ghost sm" onClick={() => useUI.getState().setCompanyFilter(c.id)}>ركز عليها</button>
                 </div>
                 <div className="grid" style={{ gap: 10, gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
                   <Stat v={open.length} l="مفتوحة" />

@@ -1,6 +1,5 @@
 // Odoo attendance link (supabase/functions/madar-odoo). The Odoo key lives on the server only.
 import { getClient, useSync } from './sync'
-import { g } from './words'
 
 export interface OdooResult {
   at: string
@@ -32,11 +31,11 @@ export interface OdooConnection {
 }
 
 export const ODOO_ERRORS: Record<string, string> = {
-  missing: 'اكتبي إيميل الدخول ومفتاح الـ API.',
-  'bad-url': 'الرابط ده مش رابط أودو. اكتبيه زي ما بتفتحيه في المتصفح، مثلًا https://mycompany.odoo.com',
-  'need-db': 'محتاجين اسم قاعدة البيانات (Database) بتاعة أودو. تلاقيها في صفحة الدخول بتاعة أودو أو اسأليها لمسؤول السيستم.',
+  missing: 'اكتب إيميل الدخول ومفتاح الـ API.',
+  'bad-url': 'الرابط ده مش رابط أودو. اكتبه زي ما بتفتحه في المتصفح، مثلًا https://mycompany.odoo.com',
+  'need-db': 'محتاجين اسم قاعدة البيانات (Database) بتاعة أودو. تلاقيها في صفحة الدخول بتاعة أودو أو اسأل عنها مسؤول السيستم.',
   'bad-db': 'اسم قاعدة البيانات مش مظبوط.',
-  'bad-login': 'أودو رفض الدخول. اتأكدي من الإيميل ومفتاح الـ API (ولو أودو أونلاين، الربط محتاج باقة Custom).',
+  'bad-login': 'أودو رفض الدخول. اتأكد من الإيميل ومفتاح الـ API (ولو أودو أونلاين، الربط محتاج باقة Custom).',
   unreachable: 'مش قادرين نوصل لسيرفر أودو. لو السيرفر جوه الشركة بس، لازم يبقى متاح على النت.',
   'odoo-error': 'أودو رجّع خطأ.',
   'not-configured': 'أودو لسه مش مربوط للشركة دي.',
@@ -53,13 +52,13 @@ export const ODOO_ERRORS: Record<string, string> = {
 export async function odoo<T = OdooConnection>(action: 'status' | 'sync' | 'resync' | 'disconnect' | 'configure', extra: Record<string, unknown> = {}): Promise<T> {
   const c = getClient()
   const st = useSync.getState()
-  if (!c || !st.email) throw new Error(g('لازم المزامنة أونلاين تكون شغالة ومتسجلة دخول.'))
+  if (!c || !st.email) throw new Error('لازم المزامنة أونلاين تكون شغالة ومتسجل دخول.')
   if (!navigator.onLine) throw new Error('مفيش نت دلوقتي.')
   const { data, error } = await c.functions.invoke('madar-odoo', { body: { action, ...extra } })
   if (error) {
     const res = (error as { context?: Response }).context
     const j = res ? ((await res.json().catch(() => ({}))) as { error?: string; detail?: string }) : {}
-    const msg = (ODOO_ERRORS[j.error ?? ''] && g(ODOO_ERRORS[j.error ?? ''])) ?? (res?.status === 404 ? ODOO_ERRORS.missingFn : g('حصلت مشكلة، جربي تاني كمان شوية.'))
+    const msg = (ODOO_ERRORS[j.error ?? ''] && (ODOO_ERRORS[j.error ?? ''])) ?? (res?.status === 404 ? ODOO_ERRORS.missingFn : 'حصلت مشكلة، جرب تاني كمان شوية.')
     throw new Error(j.error === 'odoo-error' && j.detail ? `${msg} ${j.detail}` : msg)
   }
   return data as T

@@ -9,7 +9,6 @@ import { COMPANY_COLORS, DAY_NAMES, hexA, initialsOf, ROLE_LABEL, UNIT_LABEL, in
 import { openTasksMessage, waLink, waNumber } from '../lib/whatsapp'
 import { Avatar, Empty, Overlay } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { g } from '../lib/words'
 
 type Tab = 'tree' | 'team' | 'settings'
 
@@ -56,7 +55,7 @@ export function Org() {
         </button>}
       </div>
 
-      {!company && <div className="card"><Empty icon="building" title={mayAdd ? g('ضيفي أول شركة عشان تبني الهيكل والفريق') : g('لسه مش متضافة في أي شركة. المدير هو اللي بيضيفك.')} /></div>}
+      {!company && <div className="card"><Empty icon="building" title={mayAdd ? 'ضيف أول شركة عشان تبني الهيكل والفريق' : 'لسه مش متضاف في أي شركة. المدير هو اللي بيضيفك.'} /></div>}
 
       {company && (
         <>
@@ -91,7 +90,7 @@ function Tree({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
         <span className="spacer" />
         {isAdmin && <button className="btn sm" onClick={() => setEdit({ parentId: null })}><Icon name="plus" size={16} /> قطاع / إدارة</button>}
       </div>
-      {roots.length === 0 && <Empty icon="org" title="لسه مفيش قطاعات أو إدارات">{isAdmin && <span className="muted" style={{ fontSize: 13 }}>{g('ابدئي بالقطاعات الكبيرة، وجوه كل واحد الإدارات، وبعدين الفرق.')}</span>}</Empty>}
+      {roots.length === 0 && <Empty icon="org" title="لسه مفيش قطاعات أو إدارات">{isAdmin && <span className="muted" style={{ fontSize: 13 }}>ابدأ بالقطاعات الكبيرة، وجوه كل واحد الإدارات، وبعدين الفرق.</span>}</Empty>}
       <div className="tree">
         {roots.map((u) => <Node key={u.id} unit={u} all={units} isAdmin={isAdmin} color={company.color} onEdit={setEdit} />)}
       </div>
@@ -119,9 +118,9 @@ function Node({ unit, all, isAdmin, color, onEdit }: { unit: OrgUnit; all: OrgUn
         {mgr && <span className="desktop-only"><Avatar user={mgr} size="sm" /></span>}
         {isAdmin && (
           <span className="row actions" style={{ gap: 2 }}>
-            {unit.type !== 'team' && <button className="btn ghost icon sm" aria-label={g`ضيفي تحت ${unit.name}`} onClick={() => onEdit({ parentId: unit.id })}><Icon name="plus" size={16} /></button>}
+            {unit.type !== 'team' && <button className="btn ghost icon sm" aria-label={`ضيف تحت ${unit.name}`} onClick={() => onEdit({ parentId: unit.id })}><Icon name="plus" size={16} /></button>}
             <button className="btn ghost icon sm" aria-label={`تعديل ${unit.name}`} onClick={() => onEdit({ unit, parentId: unit.parentId })}><Icon name="edit" size={16} /></button>
-            <button className="btn ghost icon sm" aria-label={g`امسحي ${unit.name}`} onClick={async () => (await ask(`نمسح "${unit.name}"؟ اللي تحته هيطلع مستوى لفوق.`)) && removeUnit(unit.id)}><Icon name="trash" size={16} /></button>
+            <button className="btn ghost icon sm" aria-label={`امسح ${unit.name}`} onClick={async () => (await ask(`نمسح "${unit.name}"؟ اللي تحته هيطلع مستوى لفوق.`)) && removeUnit(unit.id)}><Icon name="trash" size={16} /></button>
           </span>
         )}
       </div>
@@ -177,7 +176,7 @@ function UnitModal({ company, unit, parentId, onClose }: { company: Company; uni
         <div className="muted" style={{ fontSize: 12 }}>المدير بيشوف كل مهام الوحدة دي واللي تحتها، وبيقدر يوزع عليهم شغل.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary" disabled={!name.trim()}>{unit ? g('احفظي') : g('ضيفي')}</button>
+          <button className="btn primary" disabled={!name.trim()}>{unit ? 'احفظ' : 'ضيف'}</button>
         </div>
       </form>
     </Overlay>
@@ -227,7 +226,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
       </div>
       <div className="tbl-wrap">
         <table className="tbl">
-          <thead><tr><th>الاسم</th>{isAdmin && <th>مدار يكلمه بصيغة</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
+          <thead><tr><th>الاسم</th>{isAdmin && <th>النوع</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
           <tbody>
             {memberships.map((m) => {
               const u = users[m.userId]
@@ -236,9 +235,9 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
                 <tr key={m.userId}>
                   <td><span className="row" style={{ gap: 8 }}><Avatar user={u} size="sm" />{u?.name}{m.userId === me && <span className="muted"> (أنا)</span>}</span></td>
                   {isAdmin && (
-                    <td><select className="select" style={{ minHeight: 36, minWidth: 90, padding: '6px 10px' }} value={u?.gender ?? 'f'} onChange={(e) => updateUser(m.userId, { gender: e.target.value as 'f' | 'm' })} aria-label={`صيغة الكلام مع ${u?.name}`}>
-                      <option value="f">المؤنث</option>
-                      <option value="m">المذكر</option>
+                    <td><select className="select" style={{ minHeight: 36, minWidth: 90, padding: '6px 10px' }} value={u?.gender ?? 'm'} onChange={(e) => updateUser(m.userId, { gender: e.target.value as 'f' | 'm' })} aria-label={`نوع ${u?.name}`}>
+                      <option value="m">ذكر</option>
+                      <option value="f">أنثى</option>
                     </select></td>
                   )}
                   {isAdmin && (
@@ -250,7 +249,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
                       {isAdmin && <input className="input num" dir="ltr" inputMode="tel" style={{ minHeight: 36, padding: '6px 10px', minWidth: 130 }} key={u?.phone ?? ''} defaultValue={u?.phone ?? ''} placeholder="01xxxxxxxxx" onBlur={(e) => { const v = e.target.value.trim() || undefined; if (v !== u?.phone) updateUser(m.userId, { phone: v }) }} aria-label={`موبايل ${u?.name}`} />}
                       {!isAdmin && !waNumber(u?.phone) && <span className="muted">—</span>}
                       {m.userId !== me && waNumber(u?.phone) && (
-                        <a className="btn wa icon sm" href={waLink(u?.phone, openTasksMessage(u, tasks.filter((t) => t.companyId === company.id && t.assigneeId === m.userId), company))} target="_blank" rel="noreferrer" aria-label={g`ابعتي لـ ${u?.name} مهامه على واتساب`} title={g('ابعتيله مهامه المفتوحة على واتساب')}>
+                        <a className="btn wa icon sm" href={waLink(u?.phone, openTasksMessage(u, tasks.filter((t) => t.companyId === company.id && t.assigneeId === m.userId), company))} target="_blank" rel="noreferrer" aria-label={`ابعت لـ ${u?.name} مهامه على واتساب`} title="ابعتله مهامه المفتوحة على واتساب">
                           <Icon name="whatsapp" size={16} />
                         </a>
                       )}
@@ -276,7 +275,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
                   </td>
                   <td className="num">{openCount}</td>
                   {isAdmin && (
-                    <td>{m.userId !== me && <button className="btn ghost icon sm" aria-label={g`شيلي ${u?.name}`} onClick={async () => (await ask(`نشيل ${u?.name} من ${company.short}؟${allCompaniesOf(m.userId) < 2 ? ' دي آخر شركة ليه، فمش هيقدر يدخل مدار تاني.' : ''}${tasks.some((t) => t.companyId === company.id && t.assigneeId === m.userId && t.status !== 'done') ? ' ومهامه المفتوحة هتفضل باسمه لحد ما تتنقل لحد تاني.' : ''}`)) && remove(m.userId, company.id)}><Icon name="trash" size={16} /></button>}</td>
+                    <td>{m.userId !== me && <button className="btn ghost icon sm" aria-label={`شيل ${u?.name}`} onClick={async () => (await ask(`نشيل ${u?.name} من ${company.short}؟${allCompaniesOf(m.userId) < 2 ? ' دي آخر شركة ليه، فمش هيقدر يدخل مدار تاني.' : ''}${tasks.some((t) => t.companyId === company.id && t.assigneeId === m.userId && t.status !== 'done') ? ' ومهامه المفتوحة هتفضل باسمه لحد ما تتنقل لحد تاني.' : ''}`)) && remove(m.userId, company.id)}><Icon name="trash" size={16} /></button>}</td>
                   )}
                 </tr>
               )
@@ -288,7 +287,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
         مدير عام: بيشوف ويعدل كل حاجة في الشركة · مدير: بيشوف مهام وحدته واللي تحتها · مشاهد: بيشوف كل حاجة في الشركة، ويعدّل شغله هو بس · موظف: بيشوف مهامه بس
       </div>
       <div className="muted" style={{ fontSize: 12, marginTop: 6 }}>
-        <Icon name="whatsapp" size={12} />{g(' الزرار الأخضر جنب أي حد ليه رقم بيبعتله مهامه المفتوحة واتساب من رقمك انتي.')}
+        <Icon name="whatsapp" size={12} />{' الزرار الأخضر جنب أي حد ليه رقم بيبعتله مهامه المفتوحة واتساب من رقمك انت.'}
       </div>
 
       {adding && (
@@ -307,7 +306,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
               setAdding(false); setPick(''); setName(''); setPhone(''); setEmail('')
             }}
           >
-            <h2>{g('ضيفي حد لـ ')}{company.short}</h2>
+            <h2>{'ضيف حد لـ '}{company.short}</h2>
             {outsiders.length > 0 && (
               <label className="field"><span>من الناس اللي في شركاتك التانية</span>
                 <select className="select" value={pick} onChange={(e) => setPick(e.target.value)}>
@@ -330,7 +329,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
             </label>
             <div className="row" style={{ justifyContent: 'flex-end' }}>
               <button type="button" className="btn ghost" onClick={() => setAdding(false)}>إلغاء</button>
-              <button className="btn primary" disabled={!pick && !name.trim()}>{g('ضيفي')}</button>
+              <button className="btn primary" disabled={!pick && !name.trim()}>ضيف</button>
             </div>
           </form>
         </Overlay>
@@ -357,13 +356,13 @@ function Access({ user, company, row, mine, onCode }: { user?: User; company: Co
         <button className="btn ghost sm" title="يوقف الحساب الحالي ويطلع كود جديد" onClick={async () => (await ask(`نقفل دخول ${user.name} ونعمل كود جديد؟ هيخرج من مدار لحد ما يكتب الكود.`)) && renew()}>كود جديد</button>
       </span>
     )
-  if (!row.invite_code) return <button className="btn sm" onClick={renew}>{g('اعملي كود')}</button>
+  if (!row.invite_code) return <button className="btn sm" onClick={renew}>اعمل كود</button>
   const text = `أهلاً ${user.name.split(' ')[0]}، ده كود دخولك لمدار (${company.name}): ${row.invite_code}\nافتح ${location.origin + location.pathname} واختار "أول مرة"، وسجل بالإيميل ${row.email}، وبعدها اكتب الكود.`
   return (
     <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
       <code className="num" dir="ltr" style={{ userSelect: 'all', fontWeight: 600 }}>{row.invite_code}</code>
-      <button className="btn ghost sm" onClick={async () => { try { await navigator.clipboard.writeText(text); toast({ title: 'اتنسخت رسالة الدعوة', body: 'فيها اللينك والكود', tone: 'ok' }) } catch { toast({ title: g('انسخي الكود بإيدك'), tone: 'warn' }) } }}>{g('انسخي الدعوة')}</button>
-      {waNumber(user.phone) && <a className="btn wa icon sm" href={waLink(user.phone, text)} target="_blank" rel="noreferrer" aria-label={g`ابعتي الدعوة لـ ${user.name} على واتساب`}><Icon name="whatsapp" size={16} /></a>}
+      <button className="btn ghost sm" onClick={async () => { try { await navigator.clipboard.writeText(text); toast({ title: 'اتنسخت رسالة الدعوة', body: 'فيها اللينك والكود', tone: 'ok' }) } catch { toast({ title: 'انسخ الكود بإيدك', tone: 'warn' }) } }}>انسخ الدعوة</button>
+      {waNumber(user.phone) && <a className="btn wa icon sm" href={waLink(user.phone, text)} target="_blank" rel="noreferrer" aria-label={`ابعت الدعوة لـ ${user.name} على واتساب`}><Icon name="whatsapp" size={16} /></a>}
     </span>
   )
 }
@@ -389,7 +388,7 @@ function CompanySettings({ company, onDeleted }: { company: Company; onDeleted: 
         setLocating(false)
         set('geofence', { lat: +p.coords.latitude.toFixed(6), lng: +p.coords.longitude.toFixed(6), radius: c.geofence?.radius ?? 150, label: c.geofence?.label ?? 'المقر الرئيسي' })
       },
-      () => { setLocating(false); toast({ title: 'مش قادرين نحدد الموقع', body: g('اسمحي بالموقع وجربي تاني'), tone: 'warn' }) },
+      () => { setLocating(false); toast({ title: 'مش قادرين نحدد الموقع', body: 'اسمح بالموقع وجرب تاني', tone: 'warn' }) },
       { enableHighAccuracy: true, timeout: 15000 },
     )
   }
@@ -451,25 +450,25 @@ function CompanySettings({ company, onDeleted }: { company: Company; onDeleted: 
               </div>
               <div className="muted num" style={{ fontSize: 12 }} dir="ltr">{c.geofence.lat}, {c.geofence.lng}</div>
               <div className="row wrap">
-                <button type="button" className="btn sm" onClick={useHere} disabled={locating}><Icon name="gps" size={16} /> {locating ? 'بنحدد…' : g('حدّثي من مكاني الحالي')}</button>
-                <button type="button" className="btn ghost sm" onClick={() => set('geofence', undefined)}>{g('شيلي المكان')}</button>
+                <button type="button" className="btn sm" onClick={useHere} disabled={locating}><Icon name="gps" size={16} /> {locating ? 'بنحدد…' : 'حدّث من مكاني الحالي'}</button>
+                <button type="button" className="btn ghost sm" onClick={() => set('geofence', undefined)}>شيل المكان</button>
               </div>
             </div>
           ) : (
-            <button type="button" className="btn" onClick={useHere} disabled={locating} style={{ alignSelf: 'flex-start' }}><Icon name="gps" size={18} /> {locating ? 'بنحدد…' : g('استخدمي مكاني الحالي كمقر')}</button>
+            <button type="button" className="btn" onClick={useHere} disabled={locating} style={{ alignSelf: 'flex-start' }}><Icon name="gps" size={18} /> {locating ? 'بنحدد…' : 'استخدم مكاني الحالي كمقر'}</button>
           )}
         </div>
         <label className="row" style={{ cursor: 'pointer' }}>
           <input type="checkbox" checked={c.strictGeofence} onChange={(e) => set('strictGeofence', e.target.checked)} style={{ width: 20, height: 20, accentColor: c.color }} />
-          <span>{g('امنعي الحضور من برة النطاق (بالموقع أو بالكود)')}</span>
+          <span>امنع الحضور من برة النطاق (بالموقع أو بالكود)</span>
         </label>
         <div className="muted" style={{ fontSize: 12 }}>لو مفيش علامة، الحضور من برة بيتسجل بس بيظهر للمدير إنه "برة المقر".</div>
       </div>
       <div className="row span-2" style={{ justifyContent: 'space-between' }}>
         <button type="button" className="btn danger" onClick={async () => { if (await ask(`نمسح ${company.name} وكل مهامها وحضورها وتقييماتها؟${owner ? ' هننزل نسخة احتياطية على جهازك الأول.' : ''}`, company.name)) { if (owner) downloadBackup(); removeCompany(company.id); onDeleted() } }}>
-          <Icon name="trash" size={18} />{g(' امسحي الشركة')}
+          <Icon name="trash" size={18} />{' امسح الشركة'}
         </button>
-        <button className="btn primary">{g('احفظي الإعدادات')}</button>
+        <button className="btn primary">احفظ الإعدادات</button>
       </div>
     </form>
   )
@@ -495,10 +494,10 @@ function NewCompany({ onClose, onCreated }: { onClose: () => void; onCreated: (i
       >
         <h2>شركة جديدة</h2>
         <label className="field"><span>اسم الشركة</span><input className="input" autoFocus value={name} onChange={(e) => setName(e.target.value)} /></label>
-        <div className="muted" style={{ fontSize: 13 }}>{g('هتبقي المدير العام فيها، وبعدها تضيفي الهيكل والفريق.')}</div>
+        <div className="muted" style={{ fontSize: 13 }}>هتبقى المدير العام فيها، وبعدها تضيف الهيكل والفريق.</div>
         <div className="row" style={{ justifyContent: 'flex-end' }}>
           <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
-          <button className="btn primary" disabled={!name.trim()}>{g('اعملي الشركة')}</button>
+          <button className="btn primary" disabled={!name.trim()}>اعمل الشركة</button>
         </div>
       </form>
     </Overlay>

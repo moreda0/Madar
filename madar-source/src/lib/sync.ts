@@ -7,7 +7,6 @@ import { kvDel, kvGet, kvSet, saver } from './storage'
 import { emptyData, useStore, useUI, type Data, type State } from './store'
 import type { User } from './types'
 import { initialsOf, uid } from './utils'
-import { g } from './words'
 
 /**
  * Online sync with Supabase (supabase/sync.sql).
@@ -125,15 +124,15 @@ const isMissing = (e: { code?: string } | null) => e?.code === 'PGRST202'
 const arabicError = (msg?: string) => {
   const m = (msg ?? '').toLowerCase()
   if (m.includes('invalid login')) return 'الإيميل أو الباسورد غلط'
-  if (m.includes('already registered')) return g('الإيميل ده عامل حساب قبل كده، ادخلي من "دخول"')
-  if (m.includes('should be different')) return g('اختاري باسورد غير القديم')
+  if (m.includes('already registered')) return 'الإيميل ده عامل حساب قبل كده، ادخل من "دخول"'
+  if (m.includes('should be different')) return 'اختار باسورد غير القديم'
   if (m.includes('password should')) return 'الباسورد ضعيف. خليه 8 حروف أو أكتر، وفيه أرقام وحروف'
-  if (m.includes('email not confirmed')) return g('لازم تأكدي الإيميل الأول من الرسالة اللي وصلتك')
-  if (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed')) return g('مش قادرين نوصل للسيرفر، اتأكدي من النت')
-  if (m.includes('rate limit') || m.includes('security purposes')) return g('محاولات كتير، استني دقيقة وجربي تاني')
-  if (m.includes('expired') || m.includes('invalid or has')) return g('اللينك ده خلصت مدته. اطلبي واحد جديد من "نسيت الباسورد"')
+  if (m.includes('email not confirmed')) return 'لازم تأكد الإيميل الأول من الرسالة اللي وصلتك'
+  if (m.includes('failed to fetch') || m.includes('network') || m.includes('load failed')) return 'مش قادرين نوصل للسيرفر، اتأكد من النت'
+  if (m.includes('rate limit') || m.includes('security purposes')) return 'محاولات كتير، استنى دقيقة وجرب تاني'
+  if (m.includes('expired') || m.includes('invalid or has')) return 'اللينك ده خلصت مدته. اطلب واحد جديد من "نسيت الباسورد"'
   console.warn('sync:', msg)
-  return g('حصلت مشكلة، جربي تاني')
+  return 'حصلت مشكلة، جرب تاني'
 }
 
 /* ---------- auth ---------- */
@@ -150,9 +149,9 @@ export async function signIn(email: string, password: string, mode: 'login' | 's
   if (mode === 'signup' && !res.data.session && !res.data.user?.identities?.length) {
     const again = await c.auth.signInWithPassword({ email: e, password })
     if (!again.error && again.data.session) return { ok: true }
-    return { ok: false, error: g('الإيميل ده متسجل قبل كده. اختاري "دخول" واكتبي الباسورد بتاعك.') }
+    return { ok: false, error: 'الإيميل ده متسجل قبل كده. اختار "دخول" واكتب الباسورد بتاعك.' }
   }
-  if (!res.data.session) return { ok: false, needsConfirm: true, error: g('بعتنالك إيميل تأكيد. افتحيه ودوسي على اللينك، وبعدين ادخلي هنا.') }
+  if (!res.data.session) return { ok: false, needsConfirm: true, error: 'بعتنالك إيميل تأكيد. افتحه ودوس على اللينك، وبعدين ادخل هنا.' }
   return { ok: true }
 }
 
@@ -246,12 +245,12 @@ async function doConnect(code?: string): Promise<string | null> {
   if (role === 'not-invited') {
     stop()
     if (account) await clearDevice() // removed from the team
-    setStatus({ status: 'error', error: g('الإيميل ده مش متضاف في مدار. اطلبي من المدير يضيفك بإيميلك في الفريق.') })
+    setStatus({ status: 'error', error: 'الإيميل ده مش متضاف في مدار. اطلب من المدير يضيفك بإيميلك في الفريق.' })
     return role
   }
   if (needsCode(role)) {
     stop()
-    setStatus({ status: 'error', error: role === 'bad-code' ? g('الكود ده مش صح، راجعيه وجربي تاني') : role === 'locked' ? g('محاولات كتير غلط. اطلبي كود جديد من المدير') : undefined })
+    setStatus({ status: 'error', error: role === 'bad-code' ? 'الكود ده مش صح، راجعه وجرب تاني' : role === 'locked' ? 'محاولات كتير غلط. اطلب كود جديد من المدير' : undefined })
     return role
   }
 
@@ -377,7 +376,7 @@ function bindMe(email: string) {
   if (me) { if (s.currentUserId !== me.id) s.login(me.id) }
   else {
     s.logout()
-    setStatus({ status: 'error', error: g('دخلتي، بس مش لاقيين اسمك في الفريق. اطلبي من المدير يكتب إيميلك جنب اسمك في صفحة الهيكل.') })
+    setStatus({ status: 'error', error: 'دخلت، بس مش لاقيين اسمك في الفريق. اطلب من المدير يكتب إيميلك جنب اسمك في صفحة الهيكل.' })
   }
 }
 
@@ -665,7 +664,7 @@ const REFUSED: Record<string, string> = {
   'phone-taken': 'رقم الموبايل ده مستخدم لحد تاني في مدار',
   'owner-email': 'إيميل صاحب مدار مينفعش يتغير من هنا',
   'not-in-company': 'الشخص ده مش في الشركة دي',
-  'bad-time': 'الوقت ده مش مظبوط، راجعيه',
+  'bad-time': 'الوقت ده مش مظبوط، راجعه',
 }
 
 /** Put back the server's version of what it refused, and say why */
@@ -681,7 +680,7 @@ async function undoRefused(rows: { kind: Kind; id: string; reason: string }[]) {
   for (const r of back) versions.delete(rowKey(r))
   applyRemote(back)
   const shown = rows.filter((r) => r.kind !== 'notifications')
-  if (shown.length) useUI.getState().toast({ title: 'فيه تعديل متحفظش', body: (REFUSED[shown[0].reason] && g(REFUSED[shown[0].reason])) ?? 'السيرفر مقبلش التعديل، فرجعناه زي ما كان', tone: 'warn' })
+  if (shown.length) useUI.getState().toast({ title: 'فيه تعديل متحفظش', body: (REFUSED[shown[0].reason] && (REFUSED[shown[0].reason])) ?? 'السيرفر مقبلش التعديل، فرجعناه زي ما كان', tone: 'warn' })
 }
 
 /** "Sync now" button. true when everything is up to date */
@@ -755,7 +754,7 @@ export async function restoreCompany(id: string): Promise<boolean> {
 
 export const SYNC_LABEL: Record<SyncStatus, string> = {
   off: 'المزامنة مقفولة',
-  'signed-out': 'مش متسجلة دخول',
+  'signed-out': 'مش متسجل دخول',
   connecting: 'بنتصل…',
   synced: 'متزامن',
   saving: 'بنحفظ…',
@@ -818,13 +817,13 @@ class MeetingError extends Error {
 async function callMeetings(body: FormData | object) {
   const c = getClient()
   const st = useSync.getState()
-  if (!c || !st.email || isBlocked(st.role)) throw new Error(g('لازم المزامنة أونلاين تكون شغالة ومتسجلة دخول.'))
-  if (!navigator.onLine) throw new Error(g('مفيش نت دلوقتي. الاجتماع متسجل عندك، جربي تاني لما النت يرجع.'))
+  if (!c || !st.email || isBlocked(st.role)) throw new Error('لازم المزامنة أونلاين تكون شغالة ومتسجل دخول.')
+  if (!navigator.onLine) throw new Error('مفيش نت دلوقتي. الاجتماع متسجل عندك، جرب تاني لما النت يرجع.')
   const { data, error } = await c.functions.invoke('madar-meetings', { body })
   if (error) {
     const res = (error as { context?: Response }).context
     const code = (res && typeof res.json === 'function' ? ((await res.json().catch(() => ({}))) as { error?: string }).error : undefined) ?? (res?.status === 404 ? 'missing' : '')
-    throw new MeetingError(code, g(MEETING_ERRORS[code] ?? 'حصلت مشكلة، جربي تاني كمان شوية.'))
+    throw new MeetingError(code, (MEETING_ERRORS[code] ?? 'حصلت مشكلة، جرب تاني كمان شوية.'))
   }
   return data
 }
@@ -856,14 +855,14 @@ export async function transcribeMeeting(parts: File[], context: unknown, onStep?
       try { out.push(await hear(part, 'all', () => part)); continue } catch (e) { if (!(e instanceof MeetingError && e.code === 'bad-audio')) throw e }
     }
     let pieces: (() => Blob)[]
-    try { pieces = await toPieces(part) } catch { throw new Error(g(MEETING_ERRORS['bad-audio'])) }
+    try { pieces = await toPieces(part) } catch { throw new Error((MEETING_ERRORS['bad-audio'])) }
     for (const [i, piece] of pieces.entries()) {
       onStep?.(n + i / pieces.length, parts.length)
       out.push(await hear(part, String(i), piece))
     }
   }
   const text = out.map((x) => x.trim()).filter(Boolean).join('\n')
-  if (!text) throw new Error(g(MEETING_ERRORS['empty-audio']))
+  if (!text) throw new Error((MEETING_ERRORS['empty-audio']))
   return text
 }
 
@@ -873,12 +872,12 @@ export const processMeeting = async (transcript: string, context: unknown): Prom
 const MEETING_ERRORS: Record<string, string> = {
   missing: 'خدمة الاجتماعات لسه مش متركبة على السيرفر.',
   'api-key': 'تلخيص الاجتماعات محتاج مفتاح Cloudflare المجاني على السيرفر.',
-  'bad-api-key': 'مفتاح Cloudflare اللي على السيرفر مش شغال. راجعي CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN في Supabase.',
-  quota: 'الحد المجاني بتاع النهارده خلص، وبيرجع بعد نص الليل بساعتين أو تلاتة. الاجتماع محفوظ عندك كمسودة، كمّلي عليه بكرة.',
-  'too-big': 'الملف كبير أوي (أقصى حاجة 100 ميجا). قسميه أو صغّري جودته.',
-  'bad-audio': 'مقدرتش أقرا ملف التسجيل ده. جربي تحوليه لـ mp3 أو m4a.',
-  'empty-audio': 'مش لاقية كلام واضح في التسجيل.',
+  'bad-api-key': 'مفتاح Cloudflare اللي على السيرفر مش شغال. راجع CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN في Supabase.',
+  quota: 'الحد المجاني بتاع النهارده خلص، وبيرجع بعد نص الليل بساعتين أو تلاتة. الاجتماع محفوظ عندك كمسودة، كمّل عليه بكرة.',
+  'too-big': 'الملف كبير أوي (أقصى حاجة 100 ميجا). قسمه أو صغّر جودته.',
+  'bad-audio': 'مقدرتش أقرا ملف التسجيل ده. جرب تحوله لـ mp3 أو m4a.',
+  'empty-audio': 'مش لاقي كلام واضح في التسجيل.',
   'too-short': 'الكلام قليل أوي عشان يطلع منه محضر.',
   'not-member': 'الإيميل ده مش متضاف في مدار.',
-  busy: 'الخدمة عليها ضغط، جربي بعد دقيقة.',
+  busy: 'الخدمة عليها ضغط، جرب بعد دقيقة.',
 }

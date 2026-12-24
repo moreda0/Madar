@@ -8,7 +8,6 @@ import { fmtDay, fmtTime } from '../lib/utils'
 import { CompanyTag } from './ui'
 import { Icon } from './Icon'
 import { syncOn } from './Sync'
-import { g } from '../lib/words'
 
 /** Settings card: each company links its own Odoo database; check-ins/outs feed attendance and the commitment score */
 export function OdooCard() {
@@ -44,7 +43,7 @@ export function OdooCard() {
       {!conns && !error && <span className="muted">بنشوف حالة الربط…</span>}
       {error && <div className="tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
       {conns && companies.map((c) => <CompanyOdoo key={c.id} company={c} conn={conns.find((x) => x.companyId === c.id) ?? null} isOwner={isOwner} onChange={(x) => put(x, c.id)} />)}
-      {conns && !companies.length && <span className="muted">{g('ضيفي شركة الأول من صفحة الهيكل.')}</span>}
+      {conns && !companies.length && <span className="muted">ضيف شركة الأول من صفحة الهيكل.</span>}
     </div>
   )
 }
@@ -85,27 +84,27 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
       <label className="field"><span>رابط أودو بتاع {company.short}</span>
         <input className="input num" dir="ltr" required placeholder="https://mycompany.odoo.com" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
       </label>
-      <label className="field"><span>{g('اسم قاعدة البيانات (سيبيه فاضي لو أودو أونلاين)')}</span>
+      <label className="field"><span>اسم قاعدة البيانات (سيبه فاضي لو أودو أونلاين)</span>
         <input className="input num" dir="ltr" value={form.db} onChange={(e) => setForm({ ...form, db: e.target.value })} />
       </label>
       <label className="field"><span>إيميل الدخول على أودو</span>
         <input className="input num" dir="ltr" type="email" required autoComplete="off" value={form.login} onChange={(e) => setForm({ ...form, login: e.target.value })} />
       </label>
-      <label className="field"><span>مفتاح الـ API {conn ? g('(سيبيه فاضي عشان يفضل القديم)') : ''}</span>
+      <label className="field"><span>مفتاح الـ API {conn ? '(سيبه فاضي عشان يفضل القديم)' : ''}</span>
         <input className="input num" dir="ltr" type="password" autoComplete="new-password" required={!conn} value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
       </label>
       <details className="soft" style={{ fontSize: 13 }}>
         <summary style={{ cursor: 'pointer' }}>أجيب مفتاح الـ API منين؟</summary>
         <ol style={{ margin: '8px 0 0', paddingInlineStart: 20, lineHeight: 1.9 }}>
-          <li>{g('ادخلي أودو الشركة دي بحساب شايف حضور كل الموظفين (مدير الموارد البشرية مثلًا).')}</li>
-          <li>{g('دوسي على صورتك فوق ← التفضيلات (Preferences / My Profile).')}</li>
+          <li>ادخل أودو الشركة دي بحساب شايف حضور كل الموظفين (مدير الموارد البشرية مثلًا).</li>
+          <li>دوس على صورتك فوق ← التفضيلات (Preferences / My Profile).</li>
           <li>تبويب أمان الحساب (Account Security) ← مفتاح API جديد (New API Key).</li>
-          <li>{g('اكتبي اسم زي "مدار"، وانسخي المفتاح وحطيه هنا. أودو مش هيوريهولك تاني.')}</li>
+          <li>{'اكتب اسم زي "مدار"، وانسخ المفتاح وحطه هنا. أودو مش هيوريهولك تاني.'}</li>
         </ol>
         <p style={{ margin: '8px 0 0' }}>المفتاح بيتحفظ على سيرفر مدار بس، ومش بيظهر لحد. لو أودو أونلاين، الربط محتاج باقة Custom.</p>
       </details>
       <div className="row wrap">
-        <button className="btn primary" disabled={!!busy}>{busy === 'configure' ? 'بنجرب الدخول…' : g('اربطي وجربي')}</button>
+        <button className="btn primary" disabled={!!busy}>{busy === 'configure' ? 'بنجرب الدخول…' : 'اربط وجرب'}</button>
         <button type="button" className="btn ghost" onClick={() => setEditing(false)}>إلغاء</button>
       </div>
     </form>
@@ -123,7 +122,7 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
 
       {editing && isOwner ? connectForm : !conn ? (
         isOwner
-          ? <div><button className="btn" onClick={() => { setForm({ url: '', db: '', login: '', apiKey: '' }); setEditing(true) }}><Icon name="plus" size={18} />{g(' اربطي أودو ')}{company.short}</button></div>
+          ? <div><button className="btn" onClick={() => { setForm({ url: '', db: '', login: '', apiKey: '' }); setEditing(true) }}><Icon name="plus" size={18} />{' اربط أودو '}{company.short}</button></div>
           : <span className="muted" style={{ fontSize: 13 }}>صاحب مدار هو اللي يربط أودو.</span>
       ) : (
         <>
@@ -147,7 +146,7 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
           {!!r?.unmatchedEmployees?.length && (
             <details style={{ fontSize: 14 }}>
               <summary style={{ cursor: 'pointer', color: 'var(--amber)' }}>{r.unmatchedEmployees.length} موظف في أودو مش لاقيينهم في مدار</summary>
-              <p className="soft" style={{ margin: '6px 0' }}>{g('بنوصّل بالإيميل، وبعدين الموبايل، وبعدين الاسم. اكتبي نفس إيميل الشغل بتاع أودو جنب اسمه في صفحة الهيكل، أو ضيفيه.')}</p>
+              <p className="soft" style={{ margin: '6px 0' }}>بنوصّل بالإيميل، وبعدين الموبايل، وبعدين الاسم. اكتب نفس إيميل الشغل بتاع أودو جنب اسمه في صفحة الهيكل، أو ضيفه.</p>
               <ul style={{ margin: 0, paddingInlineStart: 20, lineHeight: 1.8 }}>
                 {r.unmatchedEmployees.slice(0, 40).map((e) => <li key={e.id}>{e.name} <span className="muted num" dir="ltr">{e.email ?? ''}</span></li>)}
               </ul>
@@ -158,11 +157,11 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
 
           <div className="row wrap">
             <button className="btn primary sm" disabled={!!busy} onClick={async () => { const x = await run('sync'); if (x) toast({ title: `اتحدّث من أودو ${company.short}`, body: `${x.lastResult?.added ?? 0} جديد · ${x.lastResult?.changed ?? 0} اتعدّل`, tone: 'ok' }) }}>
-              <Icon name="refresh" size={16} /> {busy === 'sync' ? 'بنسحب…' : g('حدّثي دلوقتي')}
+              <Icon name="refresh" size={16} /> {busy === 'sync' ? 'بنسحب…' : 'حدّث دلوقتي'}
             </button>
-            {isOwner && <button className="btn sm" disabled={!!busy} title={g('بعد ما تغيّري المواعيد أو الإيميلات')} onClick={async () => { const x = await run('resync'); if (x) toast({ title: 'اتحسب التاريخ كله من جديد', tone: 'ok' }) }}>{busy === 'resync' ? 'بنعيد الحساب…' : g('اسحبي التاريخ كله تاني')}</button>}
-            {isOwner && <button className="btn ghost sm" disabled={!!busy} onClick={() => { setForm({ url: conn.url ?? '', db: conn.db ?? '', login: conn.login ?? '', apiKey: '' }); setEditing(true) }}>{g('غيّري قاعدة البيانات')}</button>}
-            {isOwner && <button className="btn ghost danger sm" disabled={!!busy} onClick={async () => (await ask(`نفصل أودو ${company.short}؟ الأيام اللي نزلت هتفضل موجودة.`)) && run('disconnect')}>{g('افصلي')}</button>}
+            {isOwner && <button className="btn sm" disabled={!!busy} title="بعد ما تغيّر المواعيد أو الإيميلات" onClick={async () => { const x = await run('resync'); if (x) toast({ title: 'اتحسب التاريخ كله من جديد', tone: 'ok' }) }}>{busy === 'resync' ? 'بنعيد الحساب…' : 'اسحب التاريخ كله تاني'}</button>}
+            {isOwner && <button className="btn ghost sm" disabled={!!busy} onClick={() => { setForm({ url: conn.url ?? '', db: conn.db ?? '', login: conn.login ?? '', apiKey: '' }); setEditing(true) }}>غيّر قاعدة البيانات</button>}
+            {isOwner && <button className="btn ghost danger sm" disabled={!!busy} onClick={async () => (await ask(`نفصل أودو ${company.short}؟ الأيام اللي نزلت هتفضل موجودة.`)) && run('disconnect')}>افصل</button>}
           </div>
         </>
       )}
