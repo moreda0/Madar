@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ask, useStore, useUI } from '../lib/store'
 import { roleIn, useMyCompanies, useUserMap } from '../lib/access'
 import type { Company, ID, OrgUnit, Role, UnitType, User } from '../lib/types'
-import { newInvite, teamAccess, useSync, downloadBackup, isOwnerRole, useIsOwner, type TeamAccess } from '../lib/sync'
+import { newInvite, resetPassword, teamAccess, useSync, downloadBackup, isOwnerRole, useIsOwner, type TeamAccess } from '../lib/sync'
 import { DEFAULT_WORKDAYS } from '../lib/performance'
 import { DEFAULT_TZ } from '../lib/shift'
 import { COMPANY_COLORS, DAY_NAMES, hexA, initialsOf, ROLE_LABEL, roleLabel, UNIT_LABEL, ink } from '../lib/utils'
@@ -345,6 +345,8 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
 /** Whether this person signed in, and the invite code to send them if not */
 function Access({ user, company, row, mine, onCode }: { user?: User; company: Company; row?: TeamAccess; mine: boolean; onCode: (email: string, code: string) => void }) {
   const toast = useUI((s) => s.toast)
+  const isOwner = useIsOwner()
+  const [pass, setPass] = useState<string>()
   if (!user?.email) return <span className="muted" style={{ fontSize: 12 }}>محتاج إيميل</span>
   if (mine) return <span className="muted" style={{ fontSize: 12 }}>أنا</span>
   if (!row) return <span className="muted" style={{ fontSize: 12 }}>—</span>
@@ -357,7 +359,14 @@ function Access({ user, company, row, mine, onCode }: { user?: User; company: Co
     return (
       <span className="row" style={{ gap: 6, flexWrap: 'nowrap' }}>
         <span className="pill" style={{ background: 'rgba(21,128,61,.12)', color: 'var(--green)' }}>دخل</span>
-        <button className="btn ghost sm" title="يوقف الحساب الحالي ويطلع كود جديد" onClick={async () => (await ask(`نقفل دخول ${user.name} ونعمل كود جديد؟ هيخرج من مدار لحد ما يكتب الكود.`)) && renew()}>كود جديد</button>
+        {isOwner && <button className="btn sm" title="لو نسي الباسورد" onClick={async () => {
+          if (!(await ask(`نعمل باسورد جديد لـ ${user.name}؟ القديم هيبطل، وهيخرج من كل أجهزته لحد ما يدخل بالجديد.`))) return
+          const p = await resetPassword(row.email)
+          if (p) setPass(p)
+          else toast({ title: 'مقدرناش نعمل باسورد جديد', body: 'اتأكد من النت وجرب تاني', tone: 'warn' })
+        }}>باسورد جديد</button>}
+        {pass && <PasswordModal user={user} email={row.email} pass={pass} onClose={() => setPass(undefined)} />}
+        <button className="btn ghost sm" title="يوقف الحساب الحالي ويطلع كود جديد" onClick={async () => (await ask(`نقفل دخول ${user.name} ونعمل كود جديد؟ هيخرج من مدار لحد ما يكتب الكود. الباسورد بتاعه مش هيتغير، فلو ناسيه الكود مش هيدخله.`)) && renew()}>كود جديد</button>
       </span>
     )
   if (!row.invite_code) return <button className="btn sm" onClick={renew}>اعمل كود</button>
@@ -368,6 +377,27 @@ function Access({ user, company, row, mine, onCode }: { user?: User; company: Co
       <button className="btn ghost sm" onClick={async () => { try { await navigator.clipboard.writeText(text); toast({ title: 'اتنسخت رسالة الدعوة', body: 'فيها اللينك والكود', tone: 'ok' }) } catch { toast({ title: 'انسخ الكود بإيدك', tone: 'warn' }) } }}>انسخ الدعوة</button>
       {waNumber(user.phone) && <a className="btn wa icon sm" href={waLink(user.phone, text)} target="_blank" rel="noreferrer" aria-label={`ابعت الدعوة لـ ${user.name} على واتساب`}><Icon name="whatsapp" size={16} /></a>}
     </span>
+  )
+}
+
+/** The new password, shown this once, ready to send */
+function PasswordModal({ user, email, pass, onClose }: { user: User; email: string; pass: string; onClose: () => void }) {
+  const toast = useUI((s) => s.toast)
+  const text = `أهلاً ${user.name.split(' ')[0]}، ده باسورد مؤقت لمدار: ${pass}\nافتح ${location.origin + location.pathname} واختار "دخول"، واكتب الإيميل ${email} والباسورد ده، وبعدها هتختار باسورد جديد ليك.`
+  return (
+    <Overlay onClose={onClose} label="باسورد جديد">
+      <div className="stack" style={{ gap: 14 }}>
+        <h2>باسورد مؤقت لـ {user.name}</h2>
+        <div className="card num" dir="ltr" style={{ userSelect: 'all', fontSize: 26, fontWeight: 700, letterSpacing: 2, textAlign: 'center' }}>{pass}</div>
+        <p className="soft" style={{ margin: 0, fontSize: 14 }}>ابعته ليه دلوقتي، لأنه مش هيظهر تاني. أول ما يدخل بيه هيختار باسورد جديد ليه.</p>
+        <div className="row wrap">
+          <button className="btn primary" onClick={async () => { try { await navigator.clipboard.writeText(text); toast({ title: 'اتنسخت الرسالة', body: 'فيها اللينك والباسورد', tone: 'ok' }) } catch { toast({ title: 'انسخ الباسورد بإيدك', tone: 'warn' }) } }}>انسخ الرسالة</button>
+          {waNumber(user.phone) && <a className="btn wa" href={waLink(user.phone, text)} target="_blank" rel="noreferrer"><Icon name="whatsapp" size={18} /> ابعتها على واتساب</a>}
+          <span className="spacer" />
+          <button className="btn ghost" onClick={onClose}>خلاص</button>
+        </div>
+      </div>
+    </Overlay>
   )
 }
 

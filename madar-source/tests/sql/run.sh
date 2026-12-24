@@ -11,6 +11,8 @@ run -f supabase/sync.sql
 run -f supabase/sync.sql # a second run changes nothing and breaks nothing
 run -f tests/sql/extensions.sql
 for f in push whatsapp odoo push whatsapp odoo; do grep -v '^create extension' supabase/$f.sql | run >/dev/null; done
+run -f supabase/password.sql
+run -f supabase/password.sql
 run -c 'select private.daily()' >/dev/null
 out=$(run -At -f tests/sql/permissions.sql)
 echo "$out" | tail -1

@@ -9,3 +9,7 @@ create or replace function auth.uid() returns uuid language sql stable as $$ sel
 alter default privileges in schema public grant all on tables to anon, authenticated, service_role;
 alter default privileges in schema public grant execute on functions to anon, authenticated, service_role;
 do $$ begin create publication supabase_realtime; exception when duplicate_object then null; end $$;
+create schema if not exists extensions;
+create extension if not exists pgcrypto with schema extensions;
+create table if not exists auth.users (id uuid primary key, email text, encrypted_password text, raw_user_meta_data jsonb, updated_at timestamptz);
+create table if not exists auth.sessions (id uuid primary key default gen_random_uuid(), user_id uuid references auth.users on delete cascade);

@@ -65,7 +65,7 @@ interface SyncState {
   pending: number
   lastSync?: string
   needsFirstUpload: boolean
-  /** opened from the "forgot my password" email: a new password comes first */
+  /** opened from the "forgot my password" email, or signed in with a temporary password: a new password comes first */
   recovery: boolean
 }
 export const useSync = create<SyncState>()(() => ({ status: getSyncConfig() ? 'connecting' : 'off', pending: 0, needsFirstUpload: false, recovery: false }))
@@ -162,7 +162,7 @@ export async function forgotPassword(email: string): Promise<string | undefined>
 }
 
 export async function setNewPassword(password: string): Promise<string | undefined> {
-  const { error } = (await getClient()?.auth.updateUser({ password })) ?? { error: null }
+  const { error } = (await getClient()?.auth.updateUser({ password, data: { temp_password: null } })) ?? { error: null }
   if (error) return arabicError(error.message)
   setStatus({ recovery: false })
   await connect()
@@ -227,6 +227,8 @@ async function doConnect(code?: string): Promise<string | null> {
   const session = data.session
   if (!session) { setStatus({ status: 'signed-out' }); return null }
   const email = session.user.email?.toLowerCase() ?? ''
+  // signed in with a temporary password (reset_password): their own comes first
+  if (session.user.user_metadata?.temp_password) { setStatus({ status: 'connecting', email, error: undefined, recovery: true }); return null }
   setStatus({ status: 'connecting', email, error: undefined })
 
   // someone else's data on this device: it never mixes with, or is sent as, this person's
@@ -724,6 +726,12 @@ export async function teamAccess(): Promise<TeamAccess[] | null> {
 }
 export async function newInvite(email: string): Promise<string | null> {
   const { data, error } = await getClient()!.rpc('new_invite', { p_email: email })
+  return error ? null : (data as string)
+}
+
+/** Owner only: a temporary password for someone who forgot theirs, shown once. null = it didn't work */
+export async function resetPassword(email: string): Promise<string | null> {
+  const { data, error } = await getClient()!.rpc('reset_password', { p_email: email })
   return error ? null : (data as string)
 }
 

@@ -97,7 +97,7 @@ export function SyncLoginForm() {
         <button type="button" className={mode === 'signup' ? 'on' : ''} aria-selected={mode === 'signup'} role="tab" onClick={() => setMode('signup')}>أول مرة</button>
       </div>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>
-        {mode === 'login' ? 'ادخل بالإيميل والباسورد بتوعك.' : mode === 'signup' ? 'اكتب الإيميل اللي المدير ضافه لك، واختار باسورد. بعدها هنسألك على كود الدعوة اللي المدير بعتهولك.' : 'اكتب إيميلك، وهنبعتلك لينك تختار منه باسورد جديد.'}
+        {mode === 'login' ? 'ادخل بالإيميل والباسورد بتوعك.' : mode === 'signup' ? 'اكتب الإيميل اللي المدير ضافه لك، واختار باسورد. بعدها هنسألك على كود الدعوة اللي المدير بعتهولك.' : 'كلّم صاحب مدار يعملك باسورد جديد، وهتدخل بيه على طول. اللينك اللي تحت لصاحب مدار بس.'}
       </p>
       <label className="field"><span>الإيميل</span>
         <input className="input num" dir="ltr" type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
@@ -115,7 +115,7 @@ export function SyncLoginForm() {
   )
 }
 
-/** Opened from the "forgot my password" email */
+/** Opened from the "forgot my password" email, or after signing in with a temporary password */
 export function NewPassword() {
   const [password, setPassword] = useState('')
   const [busy, setBusy] = useState(false)
@@ -124,6 +124,7 @@ export function NewPassword() {
     <div className="login-wrap">
       <form className="login-card card stack" style={{ gap: 14 }} onSubmit={async (e) => { e.preventDefault(); setBusy(true); setError(await setNewPassword(password)); setBusy(false) }}>
         <h1 style={{ fontSize: 24 }}>باسورد جديد</h1>
+        <p className="muted" style={{ margin: 0, fontSize: 13 }}>اختار باسورد ليك انت بس، وهتدخل بيه من دلوقتي.</p>
         <label className="field"><span>اختار باسورد (8 حروف أو أكتر)</span>
           <input className="input num" dir="ltr" type="password" minLength={8} required autoFocus autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
         </label>

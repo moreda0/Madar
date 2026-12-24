@@ -254,6 +254,25 @@ select t.as('peer'), t.ok('viewer: works on what they are given', t.edit('tasks'
 
 reset role;
 select private.daily() \g /dev/null
+-- a forgotten password: only the owner makes a new one
+insert into auth.users (id, email, encrypted_password, raw_user_meta_data) select uid, name || '@x.co', 'old', '{"kept": 1}' from t.accounts where name in ('owner', 'admin', 'emp');
+insert into auth.sessions (user_id) select uid from t.accounts where name in ('owner', 'admin', 'emp');
+create function t.reset(e text) returns text language plpgsql as $$ begin return reset_password(e); exception when others then return sqlerrm; end $$;
+grant execute on function t.reset(text) to authenticated;
+create temp table pw (p text); grant all on pw to authenticated;
+set role authenticated;
+select t.as('admin'), t.ok('an admin resets nobody', t.reset('emp@x.co') = 'owner-only');
+select t.as('emp'), t.ok('nor does an employee', t.reset('emp@x.co') = 'owner-only');
+select t.as('stranger'), t.ok('nor a stranger', t.reset('emp@x.co') = 'owner-only');
+select t.as('owner'), t.ok('not the owner''s own', t.reset('owner@x.co') = 'not-joined'), t.ok('nobody by that email', t.reset('nobody@x.co') = 'not-joined');
+insert into pw select t.reset(' Emp@x.co ');
+reset role;
+select t.ok('looks right', (select p ~ '^[a-hjkmnp-z]{6}-[2-9]{4}$' from pw));
+select t.ok('works, and must be changed', (select encrypted_password = extensions.crypt((select p from pw), encrypted_password) and raw_user_meta_data = '{"kept": 1, "temp_password": true}' from auth.users where email = 'emp@x.co'));
+select t.ok('signed out everywhere', not exists (select 1 from auth.sessions s join auth.users u on u.id = s.user_id where u.email = 'emp@x.co'));
+select t.ok('others untouched', (select count(*) from auth.users where encrypted_password = 'old') = 2 and (select count(*) from auth.sessions) = 2);
+select t.ok('anon can''t', not has_function_privilege('anon', 'reset_password(text)', 'execute'));
+
 -- old open rules are gone, and anon has nothing
 select t.ok('one policy', (select count(*) from pg_policies where tablename in ('records', 'workspace_members')) = 1);
 select t.ok('anon', not has_table_privilege('anon', 'records', 'select') and not has_function_privilege('anon', 'claim_workspace(text)', 'execute') and not has_function_privilege('authenticated', 'merge_record(text,text,jsonb,jsonb)', 'execute'));
