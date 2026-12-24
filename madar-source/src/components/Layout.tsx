@@ -11,7 +11,7 @@ import { useReminderEngine } from '../lib/reminders'
 import { enablePush } from '../lib/push'
 import { useStorageProblem } from '../lib/storage'
 import { useIsOwner, useSync } from '../lib/sync'
-import { ROLE_LABEL } from '../lib/utils'
+import { roleLabel } from '../lib/utils'
 
 const NAV = [
   { to: '/', label: 'اليوم', icon: 'today', end: true },
@@ -104,7 +104,7 @@ export function Layout() {
             <Avatar user={me} />
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{me?.name}</div>
-              <div className="muted row" style={{ fontSize: 12, gap: 8 }}>{ROLE_LABEL[topRole]}<SyncDot /></div>
+              <div className="muted row" style={{ fontSize: 12, gap: 8 }}>{roleLabel(topRole, me)}<SyncDot /></div>
             </div>
             <button className="btn ghost icon sm" onClick={logoutEverywhere} aria-label="تسجيل خروج" title="تسجيل خروج"><Icon name="logout" size={18} /></button>
           </div>

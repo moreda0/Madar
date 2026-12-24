@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react'
 import { ask, useStore, useUI } from '../lib/store'
 import { roleIn, useMyCompanies, useUserMap } from '../lib/access'
 import type { Company, ID, OrgUnit, Role, UnitType, User } from '../lib/types'
-import { newInvite, teamAccess, useSync, downloadBackup, isOwnerRole, type TeamAccess } from '../lib/sync'
+import { newInvite, teamAccess, useSync, downloadBackup, isOwnerRole, useIsOwner, type TeamAccess } from '../lib/sync'
 import { DEFAULT_WORKDAYS } from '../lib/performance'
 import { DEFAULT_TZ } from '../lib/shift'
-import { COMPANY_COLORS, DAY_NAMES, hexA, initialsOf, ROLE_LABEL, UNIT_LABEL, ink } from '../lib/utils'
+import { COMPANY_COLORS, DAY_NAMES, hexA, initialsOf, ROLE_LABEL, roleLabel, UNIT_LABEL, ink } from '../lib/utils'
 import { openTasksMessage, waLink, waNumber } from '../lib/whatsapp'
 import { Avatar, Empty, Overlay } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -17,6 +17,7 @@ export function Org() {
   const memberships = useStore((s) => s.memberships)
   const filter = useUI((s) => s.companyFilter)
   const companies = useMyCompanies()
+  const users = useUserMap()
   const [sel, setSel] = useState<ID | null>(filter !== 'all' ? filter : companies[0]?.id ?? null)
   useEffect(() => { if (filter !== 'all') setSel(filter) }, [filter])
   const [tab, setTab] = useState<Tab>('tree')
@@ -44,7 +45,7 @@ export function Org() {
                 <span style={{ width: 40, height: 40, borderRadius: 13, background: hexA(c.color, 0.2), color: ink(c.color), display: 'grid', placeItems: 'center' }}><Icon name="building" /></span>
                 <div style={{ minWidth: 0 }}>
                   <div style={{ fontWeight: 600, fontFamily: 'var(--display)' }}>{c.name}</div>
-                  <div className="muted" style={{ fontSize: 12 }}>{n} أعضاء · {ROLE_LABEL[roleIn(memberships, me, c.id) ?? 'employee']}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>{n} أعضاء · {roleLabel(roleIn(memberships, me, c.id) ?? 'employee', users[me])}</div>
                 </div>
               </div>
             </button>
@@ -196,6 +197,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
   const remove = useStore((s) => s.removeMembership)
   const addUser = useStore((s) => s.addUser)
   const updateUser = useStore((s) => s.updateUser)
+  const isOwner = useIsOwner()
   const [email, setEmail] = useState('')
   const [adding, setAdding] = useState(false)
   const [pick, setPick] = useState('')
@@ -259,11 +261,13 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
                     {isAdmin ? <input className="input" style={{ minHeight: 36, padding: '6px 10px' }} value={m.title ?? ''} placeholder="—" onChange={(e) => upsert({ ...m, title: e.target.value })} aria-label="المسمى" /> : m.title ?? '—'}
                   </td>
                   <td>
-                    {isAdmin && m.userId !== me ? (
+                    {isOwner && m.userId === me && m.role === 'admin' ? (
+                      <input className="input" style={{ minHeight: 36, minWidth: 110, padding: '6px 10px' }} key={u?.adminTitle ?? ''} defaultValue={u?.adminTitle ?? ''} placeholder={ROLE_LABEL.admin} title="الاسم اللي يظهر بدل مدير عام" onBlur={(e) => { const v = e.target.value.trim() || undefined; if (v !== u?.adminTitle) updateUser(m.userId, { adminTitle: v }) }} aria-label="الاسم اللي يظهر بدل مدير عام" />
+                    ) : isAdmin && m.userId !== me && !(m.role === 'admin' && u?.adminTitle) ? (
                       <select className="select" style={{ minHeight: 36, minWidth: 110, padding: '6px 10px' }} value={m.role} onChange={(e) => upsert({ ...m, role: e.target.value as Role })} aria-label="الصلاحية">
                         {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
                       </select>
-                    ) : ROLE_LABEL[m.role]}
+                    ) : roleLabel(m.role, u)}
                   </td>
                   <td>
                     {isAdmin ? (

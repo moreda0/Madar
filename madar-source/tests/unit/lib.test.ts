@@ -10,6 +10,7 @@ import { did } from '../../src/lib/words'
 import { canSeeTask, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
+import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
 import { emptyData, useStore } from '../../src/lib/store'
 import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task } from '../../src/lib/types'
 
@@ -111,6 +112,15 @@ describe('wording', () => {
   it('writes about a person as recorded, masculine otherwise', () => {
     expect(did({ gender: 'f' }, 'كلّفتك', 'كلّفك')).toBe('كلّفتك')
     expect(did(undefined, 'كلّفتك', 'كلّفك')).toBe('كلّفك')
+  })
+})
+
+describe('role names', () => {
+  it('uses the person\'s own wording for general manager only', () => {
+    expect(roleLabel('admin', { adminTitle: 'Boss' })).toBe('Boss')
+    expect(roleLabel('admin', { adminTitle: ' ' })).toBe(ROLE_LABEL.admin)
+    expect(roleLabel('admin')).toBe(ROLE_LABEL.admin)
+    expect(roleLabel('employee', { adminTitle: 'Boss' })).toBe(ROLE_LABEL.employee)
   })
 })
 

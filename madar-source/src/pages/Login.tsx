@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { useStore } from '../lib/store'
-import { initialsOf, ROLE_LABEL } from '../lib/utils'
+import { initialsOf, roleLabel } from '../lib/utils'
 import { Avatar } from '../components/ui'
 import { Icon } from '../components/Icon'
 import { SyncLoginForm, syncOn } from '../components/Sync'
@@ -17,7 +17,7 @@ export function Login() {
     const ms = memberships.filter((m) => m.userId === uid)
     if (!ms.length) return 'لسه مش في أي شركة'
     const top = ms.some((m) => m.role === 'admin') ? 'admin' : ms.some((m) => m.role === 'manager') ? 'manager' : ms.some((m) => m.role === 'viewer') ? 'viewer' : 'employee'
-    return `${ROLE_LABEL[top]} · ${ms.map((m) => companies.find((c) => c.id === m.companyId)?.short).filter(Boolean).join('، ')}`
+    return `${roleLabel(top, users.find((u) => u.id === uid))} · ${ms.map((m) => companies.find((c) => c.id === m.companyId)?.short).filter(Boolean).join('، ')}`
   }
 
   return (

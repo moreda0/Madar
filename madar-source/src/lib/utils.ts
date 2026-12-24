@@ -1,4 +1,4 @@
-import type { Priority, TaskStatus, Role, UnitType } from './types'
+import type { Priority, TaskStatus, Role, UnitType, User } from './types'
 
 export const uid = (p = '') =>
   p + Math.random().toString(36).slice(2, 8) + Date.now().toString(36).slice(-4)
@@ -123,6 +123,8 @@ export const ROLE_LABEL: Record<Role, string> = {
   viewer: 'مشاهد',
   employee: 'موظف',
 }
+/** what a person's role is called on screen: someone can have their own wording for general manager */
+export const roleLabel = (role: Role, user?: Pick<User, 'adminTitle'>) => (role === 'admin' && user?.adminTitle?.trim()) || ROLE_LABEL[role]
 /** 0 = Sunday */
 export const DAY_NAMES = ['حد', 'اتنين', 'تلات', 'أربع', 'خميس', 'جمعة', 'سبت']
 export const UNIT_LABEL: Record<UnitType, string> = {

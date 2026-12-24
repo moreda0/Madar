@@ -16,6 +16,7 @@ export interface User {
   waSince?: string // only alerts from this moment on
   gender?: 'f' | 'm' // how alerts speak about this person, masculine when not set
   initials: string
+  adminTitle?: string // shown instead of "مدير عام" for this person, the role itself stays the same
 }
 
 export interface Geofence {

@@ -25,7 +25,7 @@ import {
   yearAverage,
   yearKpiAchievement,
 } from '../lib/performance'
-import { fmtShortDate, ROLE_LABEL, UNIT_LABEL } from '../lib/utils'
+import { fmtShortDate, ROLE_LABEL, roleLabel, UNIT_LABEL } from '../lib/utils'
 import { Avatar, Empty, Overlay, Stars } from '../components/ui'
 import { Icon } from '../components/Icon'
 
@@ -305,7 +305,7 @@ function TeamPanel({ company, team, readOnly }: { company: Company; team: Member
                         <Avatar user={u} size="sm" />
                         <span>
                           <span style={{ display: 'block' }}>{u?.name}</span>
-                          <span className="muted" style={{ fontSize: 12 }}>{m.title || ROLE_LABEL[m.role]}{m.unitId ? ` · ${units.find((x) => x.id === m.unitId)?.name ?? ''}` : ''}</span>
+                          <span className="muted" style={{ fontSize: 12 }}>{m.title || roleLabel(m.role, u)}{m.unitId ? ` · ${units.find((x) => x.id === m.unitId)?.name ?? ''}` : ''}</span>
                         </span>
                       </button>
                     </td>
@@ -515,7 +515,7 @@ function PromoteModal({ company, userId, onClose }: { company: Company; userId: 
         } else toast({ title: 'اتبعت اقتراح الترقية للمدير العام', tone: 'ok' })
         onClose()
       }}>
-        <div className="row"><Avatar user={users[userId]} /><div><h2>ترقية {users[userId]?.name}</h2><div className="muted" style={{ fontSize: 13 }}>دلوقتي: {membership?.title || ROLE_LABEL[membership?.role ?? 'employee']}</div></div></div>
+        <div className="row"><Avatar user={users[userId]} /><div><h2>ترقية {users[userId]?.name}</h2><div className="muted" style={{ fontSize: 13 }}>دلوقتي: {membership?.title || roleLabel(membership?.role ?? 'employee', users[userId])}</div></div></div>
         <label className="field"><span>المسمى الجديد</span><input className="input" autoFocus value={toTitle} onChange={(e) => setToTitle(e.target.value)} placeholder="مثلاً: مدير مشتريات أول" /></label>
         <div className="grid grid-2" style={{ gap: 12 }}>
           <label className="field"><span>الصلاحية</span>
