@@ -97,7 +97,10 @@ do $$ begin insert into records (kind, id, data) values ('tasks', 'z', '{}'); ra
 select t.as('emp'), t.ok('no self promotion', t.edit('memberships', 'u4:c1', '{"role":"admin"}') = 'forbidden');
 select t.ok('no joining another company', t.push('memberships', 'u4:c2', '{"userId":"u4","companyId":"c2","role":"admin"}') = 'forbidden');
 select t.ok('no editing others', t.edit('users', 'u2', '{"email":"emp2@x.co"}') = 'forbidden');
-select t.ok('own phone', t.edit('users', 'u4', '{"phone":"01000000044"}') = 'ok');
+select t.ok('own phone', t.edit('users', 'u4', '{"phone":"+201000000044"}') = 'ok');
+select t.ok('own phone only', t.edit('users', 'u4', '{"name":"Boss"}') = 'forbidden' and t.edit('users', 'u4', '{"phone":"+201000000045","gender":"f"}') = 'forbidden');
+select t.ok('peer''s phone', t.edit('users', 'u5', '{"phone":"+201000000046"}') = 'forbidden');
+select t.ok('not a phone', t.edit('users', 'u4', '{"phone":"01000000044"}') = 'bad-phone' and t.edit('users', 'u4', '{"phone":"+20abc"}') = 'bad-phone');
 select t.ok('someone else''s phone', t.edit('users', 'u4', '{"phone":"+201000000002"}') = 'phone-taken');
 select t.ok('own email stays', t.edit('users', 'u4', '{"email":"new@x.co"}') = 'forbidden');
 select t.ok('no new people', t.push('users', 'u9', '{"id":"u9","name":"X"}') = 'forbidden');

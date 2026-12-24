@@ -15,6 +15,16 @@ export function waNumber(phone?: string): string {
   return d.length >= 8 ? d : ''
 }
 
+/** A number someone typed for themselves, as "+201012345678". Empty when it can't be a real mobile number */
+export function cleanPhone(typed: string): string {
+  const t = typed.replace(/[٠-٩]/g, (c) => String(c.charCodeAt(0) - 0x660)).trim()
+  if (!/^\+?[\d\s().-]+$/.test(t)) return ''
+  const abroad = t.startsWith('+') || t.startsWith('00')
+  const n = waNumber(t)
+  if (n.startsWith('20')) return /^201[0125]\d{8}$/.test(n) ? `+${n}` : ''
+  return abroad && /^[1-9]\d{9,14}$/.test(n) ? `+${n}` : ''
+}
+
 export const waLink = (phone: string | undefined, text: string) => {
   const n = waNumber(phone)
   return `https://wa.me/${n}?text=${encodeURIComponent(text)}`

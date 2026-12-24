@@ -316,7 +316,9 @@ begin
     end if;
     if not full_ then
       if rid is distinct from me then perform private.no('forbidden'); end if;
-      perform private.only(cur, nw, '{name,initials,phone,waOptIn,waSince,gender}');
+      -- their own WhatsApp number, and nothing else
+      perform private.only(cur, nw, '{phone}');
+      if (cur ->> 'phone') is distinct from (nw ->> 'phone') and coalesce(nw ->> 'phone', '') !~ '^\+[1-9][0-9]{9,14}$' then perform private.no('bad-phone'); end if;
     end if;
     if new_e is distinct from old_e and new_e is not null and exists (
       select 1 from records r where r.kind = 'users' and not r.deleted and r.id <> rid and lower(r.data ->> 'email') = new_e) then

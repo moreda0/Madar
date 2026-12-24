@@ -1,5 +1,5 @@
 // مدار service worker: app shell cache so it opens offline, push notifications, notification clicks.
-const CACHE = 'madar-v32'
+const CACHE = 'madar-v33'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {

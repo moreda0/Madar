@@ -6,6 +6,7 @@ import { Avatar, CompanyChips, ConfirmDialog, Overlay, Toasts, useUnreadCount } 
 import { SyncDot, logoutEverywhere, syncOn } from './Sync'
 import { Icon } from './Icon'
 import { TaskDrawer } from './TaskDrawer'
+import { MyProfile } from './MyProfile'
 import { NewTaskModal } from './TaskForm'
 import { useReminderEngine } from '../lib/reminders'
 import { enablePush } from '../lib/push'
@@ -66,12 +67,23 @@ export function Layout() {
     nav(loc.pathname, { replace: true })
   }, [linkedTask, loc.pathname, nav])
   const [more, setMore] = useState(false)
+  const [profile, setProfile] = useState(false)
   const saveFailed = useStorageProblem((s) => s.failed)
   const isOwner = useIsOwner()
   const links = NAV.filter((n) => isOwner || n.to !== '/settings')
   const moreLinks = links.filter((n) => !TABS.includes(n.to))
   const myRoles = memberships.filter((m) => m.userId === me?.id)
   const topRole = myRoles.some((m) => m.role === 'admin') ? 'admin' : myRoles.some((m) => m.role === 'manager') ? 'manager' : myRoles.some((m) => m.role === 'viewer') ? 'viewer' : 'employee'
+
+  const who = (
+    <>
+      <Avatar user={me} />
+      <div style={{ flex: 1, minWidth: 0 }}>
+        <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{me?.name}</div>
+        <div className="muted row" style={{ fontSize: 12, gap: 8 }}>{roleLabel(topRole, me)}<SyncDot /></div>
+      </div>
+    </>
+  )
 
   return (
     <div className="app">
@@ -101,11 +113,9 @@ export function Layout() {
         ))}
         <div className="sidebar-foot">
           <div className="row" style={{ padding: '10px 8px', borderTop: '1px solid var(--line)' }}>
-            <Avatar user={me} />
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{me?.name}</div>
-              <div className="muted row" style={{ fontSize: 12, gap: 8 }}>{roleLabel(topRole, me)}<SyncDot /></div>
-            </div>
+            {isOwner ? who : (
+              <button className="row" style={{ flex: 1, minWidth: 0, background: 'none', border: 0, padding: 0, color: 'inherit', font: 'inherit', textAlign: 'start', cursor: 'pointer' }} onClick={() => setProfile(true)} title="ملفي" aria-haspopup="dialog">{who}</button>
+            )}
             <button className="btn ghost icon sm" onClick={logoutEverywhere} aria-label="تسجيل خروج" title="تسجيل خروج"><Icon name="logout" size={18} /></button>
           </div>
         </div>
@@ -128,10 +138,10 @@ export function Layout() {
               <Avatar user={me} size="sm" />
             </NavLink>
           ) : (
-            <span className="mobile-only row" style={{ gap: 6 }}>
+            <button className="mobile-only row" style={{ gap: 6, background: 'none', border: 0, padding: 0, cursor: 'pointer' }} onClick={() => setProfile(true)} aria-label="ملفي" aria-haspopup="dialog">
               <SyncDot />
               <Avatar user={me} size="sm" />
-            </span>
+            </button>
           )}
         </header>
         <main className={`content ${loc.pathname === '/' || loc.pathname === '/tasks' ? 'with-fab' : ''}`}>
@@ -170,10 +180,17 @@ export function Layout() {
                 <Icon name={n.icon} />{n.label}
               </NavLink>
             ))}
+            {!isOwner && (
+              <button className="card row" style={{ color: 'inherit', font: 'inherit', gap: 10, padding: 16, cursor: 'pointer' }} onClick={() => { setMore(false); setProfile(true) }}>
+                <Icon name="user" />ملفي
+              </button>
+            )}
           </div>
           <button className="btn ghost" style={{ marginTop: 14 }} onClick={() => { setMore(false); logoutEverywhere() }}><Icon name="logout" size={18} /> خروج</button>
         </Overlay>
       )}
+
+      {profile && me && <MyProfile role={roleLabel(topRole, me)} onClose={() => setProfile(false)} />}
 
       <TaskDrawer key={openTaskId ?? 'none'} />
       <NewTaskModal />

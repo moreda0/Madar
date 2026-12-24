@@ -6,6 +6,7 @@ import { merge3, same } from '../../src/lib/merge'
 import { isEarlyLeave, isForgotten, isLate, isOpenShift, shiftOf } from '../../src/lib/shift'
 import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '../../src/lib/performance'
 import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
+import { cleanPhone } from '../../src/lib/whatsapp'
 import { did } from '../../src/lib/words'
 import { canSeeTask, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
@@ -122,6 +123,12 @@ describe('role names', () => {
     expect(roleLabel('admin')).toBe(ROLE_LABEL.admin)
     expect(roleLabel('employee', { adminTitle: 'Boss' })).toBe(ROLE_LABEL.employee)
   })
+})
+
+describe('own WhatsApp number', () => {
+  it('takes what people really type', () => { for (const x of ['01012345678', '010 1234 5678', '+20 101 234 5678', '00201012345678', '201012345678', '٠١٠١٢٣٤٥٦٧٨']) expect(cleanPhone(x)).toBe('+201012345678') })
+  it('takes numbers from abroad with their code', () => expect(cleanPhone('+971 50 123 4567')).toBe('+971501234567'))
+  it('refuses the rest', () => { for (const x of ['', '0101234567', '010123456789', '01312345678', '+2001012345678', '0223456789', '1012345678', 'abc', '01012345678a']) expect(cleanPhone(x)).toBe('') })
 })
 
 describe('store', () => {
