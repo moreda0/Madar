@@ -122,9 +122,10 @@ select t.ok('own task', t.push('tasks', 't4', '{"id":"t4","companyId":"c1","titl
 select t.ok('ask a colleague', t.push('tasks', 't5', '{"id":"t5","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u5","status":"todo","comments":[]}') = 'ok' and t.sees('tasks') = 't1,t4,t5');
 select t.ok('it stays out of the score', t.get('tasks', 't5') -> 'peer' = 'true' and t.edit('tasks', 't5', '{"peer":false}') = 'ok' and t.get('tasks', 't5') -> 'peer' = 'true');
 select t.ok('own work is not marked', not t.get('tasks', 't4') ? 'peer');
-select t.ok('not a manager, an admin or the owner', t.push('tasks', 'x1', '{"id":"x1","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u3","status":"todo"}') = 'forbidden'
-  and t.push('tasks', 'x2', '{"id":"x2","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u2","status":"todo"}') = 'forbidden'
-  and t.push('tasks', 'x3', '{"id":"x3","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u1","status":"todo"}') = 'forbidden');
+select t.ok('a manager, an admin or the owner can be asked too', t.push('tasks', 'x1', '{"id":"x1","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u3","status":"todo"}') = 'ok'
+  and t.push('tasks', 'x2', '{"id":"x2","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u2","status":"todo"}') = 'ok'
+  and t.push('tasks', 'x3', '{"id":"x3","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u1","status":"todo"}') = 'ok' and t.get('tasks', 'x3') -> 'peer' = 'true');
+select t.push('tasks', x, t.get('tasks', x), null, true) from unnest(array['x1', 'x2', 'x3']) x \g /dev/null
 select t.ok('not someone from another company', t.push('tasks', 'x4', '{"id":"x4","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u6","status":"todo"}') = 'not-in-company');
 select t.ok('not in someone else''s name', t.push('tasks', 'x5', '{"id":"x5","companyId":"c1","title":"D","creatorId":"u2","assigneeId":"u5","status":"todo"}') = 'forbidden');
 select t.ok('a new task can''t bring its own rating', t.push('tasks', 'x6', '{"id":"x6","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u4","status":"done","rating":5,"ratedBy":"u4"}') = 'forbidden'
@@ -245,6 +246,8 @@ select t.ok('viewer: no role for themselves', t.edit('memberships', 'u5:c1', '{"
 select t.ok('viewer: gives nobody work', t.push('tasks', 'tv1', '{"id":"tv1","companyId":"c1","title":"x","creatorId":"u5","assigneeId":"u4","status":"todo"}') <> 'ok');
 select t.ok('viewer: rates nobody', t.push('ratings', 'rv', '{"id":"rv","companyId":"c1","userId":"u4","raterId":"u5"}') <> 'ok');
 select t.ok('viewer: own task', t.push('tasks', 'tv2', '{"id":"tv2","companyId":"c1","title":"x","creatorId":"u5","assigneeId":"u5","status":"todo"}') = 'ok');
+select t.as('emp'), t.ok('a viewer can be asked', t.push('tasks', 'tv4', '{"id":"tv4","companyId":"c1","title":"x","creatorId":"u4","assigneeId":"u5","status":"todo","comments":[]}') = 'ok');
+select t.as('peer'), t.ok('viewer: finishes what a colleague asked', t.edit('tasks', 'tv4', '{"status":"done","comments":[{"id":"q","userId":"u5","text":"ok"}]}') = 'ok');
 select t.ok('viewer: no invite codes', (select count(*) from team_access()) = 0 and cardinality(admin_companies()) = 0);
 select t.as('owner'), t.push('tasks', 'tv3', '{"id":"tv3","companyId":"c1","title":"x","creatorId":"u1","assigneeId":"u5","status":"todo","comments":[]}') \g /dev/null
 select t.as('peer'), t.ok('viewer: works on what they are given', t.edit('tasks', 'tv3', '{"status":"done"}') = 'ok'), t.ok('but not its title', t.edit('tasks', 'tv3', '{"title":"y"}') <> 'ok');

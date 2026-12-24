@@ -124,13 +124,13 @@ language sql stable security definer set search_path = public as $$
   where kind = 'memberships' and not deleted and data ->> 'userId' <> private.me() and data ->> 'companyId' = any (private.my_seen_companies())
 $$;
 
--- "company:person" for the colleagues I may ask for work without leading them: the employees, never the managers or
--- admins. A viewer asks nobody. It gives no sight of their other work
+-- "company:person" for the colleagues I may ask for work without leading them: everyone else in the
+-- company, whatever their role. A viewer can be asked but asks nobody. It gives no sight of their other work
 create or replace function private.my_peers() returns text[]
 language sql stable security definer set search_path = public as $$
   select coalesce(array_agg((p.data ->> 'companyId') || ':' || (p.data ->> 'userId')), '{}') from records me join records p on p.data ->> 'companyId' = me.data ->> 'companyId'
   where me.kind = 'memberships' and not me.deleted and me.data ->> 'userId' = private.me() and me.data ->> 'role' in ('employee', 'manager')
-    and p.kind = 'memberships' and not p.deleted and p.data ->> 'userId' <> private.me() and p.data ->> 'role' = 'employee'
+    and p.kind = 'memberships' and not p.deleted and p.data ->> 'userId' <> private.me()
 $$;
 
 create or replace function private.my_coworkers() returns text[]

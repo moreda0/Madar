@@ -52,12 +52,12 @@ const memberships: Membership[] = [
   { userId: 'emp', companyId: 'c', role: 'employee', unitId: 'u2' }, { userId: 'other', companyId: 'c', role: 'employee', unitId: 'u3' },
 ]
 describe('who leads whom', () => {
-  it('colleagues ask each other for work, never the managers, and it stays out of the score', () => {
+  it('anyone in the company can be asked for work by a colleague, and it stays out of the score', () => {
     const ms: Membership[] = [...memberships, { userId: 'eye', companyId: 'c', role: 'viewer' }]
     const s = { units, memberships: ms, users: ms.map((m) => ({ id: m.userId, name: m.userId, initials: '' })) as User[] }
     const ids = (who: string) => assignableUsers(s, who, 'c').map((u) => u.id)
-    expect(ids('emp')).toEqual(['emp', 'other'])
-    expect(ids('mgr')).toEqual(['mgr', 'emp', 'other'])
+    expect(ids('emp')).toEqual(['boss', 'mgr', 'emp', 'other', 'eye'])
+    expect(ids('mgr')).toEqual(['boss', 'mgr', 'emp', 'other', 'eye'])
     expect(ids('eye')).toEqual(['eye'])
     expect(ids('boss')).toHaveLength(5)
     const peer = (creatorId: string, assigneeId: string) => isPeerWork(s, creatorId, { companyId: 'c', creatorId, assigneeId })

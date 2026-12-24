@@ -231,7 +231,7 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
     if (!company && assignee) company = myCompanies.find((c) => d.memberships.some((m) => m.userId === assignee!.id && m.companyId === c.id))
     if (!company) company = myCompanies[0]
     if (!company) return { text: 'لسه مفيش شركات عندك. ضيف شركة الأول من الهيكل التنظيمي.', actions: [{ type: 'open', path: '/org', label: 'افتح الهيكل' }] }
-    if (assignee && !assignableUsers(d, d.me, company.id).some((u) => u.id === assignee!.id)) return { text: `مش هينفع تطلب مهام من ${assignee.name} من هنا. تقدر تطلب من زمايلك الموظفين في ${company.short}.` }
+    if (assignee && !assignableUsers(d, d.me, company.id).some((u) => u.id === assignee!.id)) return { text: `مش هينفع تطلب مهام من ${assignee.name} في ${company.short}.` }
     const due = dueAt ?? endOfWorkday(now, company)
     const who = assignee ? `لـ ${assignee.name}` : 'ليك'
     return {

@@ -98,11 +98,11 @@ export function leadsOf(s: { units: OrgUnit[]; memberships: Membership[] }, user
   return people.filter((m) => m.role === 'admin' && m.userId !== userId).map((m) => m.userId)
 }
 
-/** Colleagues this person may ask for work without leading them: the employees. Not the managers or admins, and a viewer asks nobody */
+/** Colleagues this person may ask for work without leading them: everyone else in the company, whatever their role. A viewer can be asked but asks nobody */
 export function peersOf(s: { memberships: Membership[] }, userId: ID, companyId: ID): Membership[] {
   const role = roleIn(s.memberships, userId, companyId)
   if (role !== 'employee' && role !== 'manager') return []
-  return s.memberships.filter((m) => m.companyId === companyId && m.userId !== userId && m.role === 'employee')
+  return s.memberships.filter((m) => m.companyId === companyId && m.userId !== userId)
 }
 
 /** Is this work asked for by someone who doesn't lead the person doing it? The server works it out the same way */
