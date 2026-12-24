@@ -10,7 +10,7 @@ import { NewTaskModal } from './TaskForm'
 import { useReminderEngine } from '../lib/reminders'
 import { enablePush } from '../lib/push'
 import { useStorageProblem } from '../lib/storage'
-import { useSync } from '../lib/sync'
+import { useIsOwner, useSync } from '../lib/sync'
 import { ROLE_LABEL } from '../lib/utils'
 import { g } from '../lib/words'
 
@@ -68,7 +68,9 @@ export function Layout() {
   }, [linkedTask, loc.pathname, nav])
   const [more, setMore] = useState(false)
   const saveFailed = useStorageProblem((s) => s.failed)
-  const moreLinks = NAV.filter((n) => !TABS.includes(n.to))
+  const isOwner = useIsOwner()
+  const links = NAV.filter((n) => isOwner || n.to !== '/settings')
+  const moreLinks = links.filter((n) => !TABS.includes(n.to))
   const myRoles = memberships.filter((m) => m.userId === me?.id)
   const topRole = myRoles.some((m) => m.role === 'admin') ? 'admin' : myRoles.some((m) => m.role === 'manager') ? 'manager' : myRoles.some((m) => m.role === 'viewer') ? 'viewer' : 'employee'
 
@@ -79,7 +81,7 @@ export function Layout() {
           <span className="brand-mark" aria-hidden="true" />
           <span className="brand-name">مدار</span>
         </div>
-        {NAV.map((n) => (
+        {links.map((n) => (
           <NavLink key={n.to} to={n.to} end={n.end} className={({ isActive }) => `nav-link ${isActive ? 'active' : ''}`}>
             <Icon name={n.icon} />
             {n.label}
@@ -121,10 +123,17 @@ export function Layout() {
               <Icon name="sparkle" size={18} />
             </NavLink>
           )}
-          <NavLink to="/settings" className="mobile-only row" style={{ gap: 6 }} aria-label="الإعدادات والحساب">
-            <SyncDot />
-            <Avatar user={me} size="sm" />
-          </NavLink>
+          {isOwner ? (
+            <NavLink to="/settings" className="mobile-only row" style={{ gap: 6 }} aria-label="الإعدادات والحساب">
+              <SyncDot />
+              <Avatar user={me} size="sm" />
+            </NavLink>
+          ) : (
+            <span className="mobile-only row" style={{ gap: 6 }}>
+              <SyncDot />
+              <Avatar user={me} size="sm" />
+            </span>
+          )}
         </header>
         <main className={`content ${loc.pathname === '/' || loc.pathname === '/tasks' ? 'with-fab' : ''}`}>
           {saveFailed && (

@@ -227,7 +227,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
       </div>
       <div className="tbl-wrap">
         <table className="tbl">
-          <thead><tr><th>الاسم</th>{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
+          <thead><tr><th>الاسم</th>{isAdmin && <th>مدار يكلمه بصيغة</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
           <tbody>
             {memberships.map((m) => {
               const u = users[m.userId]
@@ -235,6 +235,12 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
               return (
                 <tr key={m.userId}>
                   <td><span className="row" style={{ gap: 8 }}><Avatar user={u} size="sm" />{u?.name}{m.userId === me && <span className="muted"> (أنا)</span>}</span></td>
+                  {isAdmin && (
+                    <td><select className="select" style={{ minHeight: 36, minWidth: 90, padding: '6px 10px' }} value={u?.gender ?? 'f'} onChange={(e) => updateUser(m.userId, { gender: e.target.value as 'f' | 'm' })} aria-label={`صيغة الكلام مع ${u?.name}`}>
+                      <option value="f">المؤنث</option>
+                      <option value="m">المذكر</option>
+                    </select></td>
+                  )}
                   {isAdmin && (
                     <td><input className="input num" dir="ltr" type="email" style={{ minHeight: 36, padding: '6px 10px', minWidth: 190 }} key={u?.email ?? ''} defaultValue={u?.email ?? ''} placeholder="name@mail.com" onBlur={(e) => { const v = e.target.value.trim().toLowerCase() || undefined; if (v !== u?.email) updateUser(m.userId, { email: v }) }} aria-label={`إيميل ${u?.name}`} /></td>
                   )}

@@ -8,7 +8,7 @@ import { CUSTOM, SOUND_GROUPS, getPicks, hasCustom, playRing, playSound, ringOn,
 import { fmtDay, initialsOf } from '../lib/utils'
 import { Avatar } from '../components/ui'
 import { Icon } from '../components/Icon'
-import { deletedCompanies, downloadBackup, isOwnerRole, parseBackup, restoreBackup, restoreCompany, useSync, type DeletedCompany } from '../lib/sync'
+import { deletedCompanies, downloadBackup, parseBackup, restoreBackup, restoreCompany, useIsOwner, useSync, type DeletedCompany } from '../lib/sync'
 import { SyncCard, logoutEverywhere, syncOn } from '../components/Sync'
 import { OdooCard } from '../components/OdooCard'
 import { g } from '../lib/words'
@@ -36,7 +36,7 @@ export function Settings() {
   const resetToSample = useStore((s) => s.resetToSample)
   const startFresh = useStore((s) => s.startFresh)
   const toast = useUI((s) => s.toast)
-  const isOwner = useSync((s) => s.status === 'off' || isOwnerRole(s.role))
+  const isOwner = useIsOwner()
   const [name, setName] = useState(me.name)
   const [phone, setPhone] = useState(me.phone ?? '')
   const [gender, setGender] = useState<'f' | 'm'>(me.gender ?? 'f')

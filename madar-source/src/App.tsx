@@ -1,4 +1,4 @@
-import { lazy } from 'react'
+import { lazy, type ReactNode } from 'react'
 import { HashRouter, MemoryRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { useMe } from './lib/access'
 import { Layout } from './components/Layout'
@@ -7,7 +7,7 @@ import { Today } from './pages/Today'
 import { Tasks } from './pages/Tasks'
 import { FirstUpload, NewPassword, syncOn } from './components/Sync'
 import { ErrorBoundary } from './components/ErrorBoundary'
-import { isBlocked, useSync } from './lib/sync'
+import { isBlocked, useIsOwner, useSync } from './lib/sync'
 import { setReader } from './lib/words'
 
 // the first two screens come with the app; the rest load when opened (and the service worker keeps them)
@@ -21,6 +21,14 @@ const Meetings = lazy(() => import('./pages/Meetings').then((m) => ({ default: m
 
 // The shareable single-file preview keeps routes in memory (its host owns the URL hash)
 const Router = import.meta.env.VITE_SINGLEFILE ? MemoryRouter : HashRouter
+
+/** Everyone but the owner is sent home, also from a direct link */
+function OwnerOnly({ children }: { children: ReactNode }) {
+  const isOwner = useIsOwner()
+  const known = useSync((s) => !!s.role)
+  if (isOwner) return children
+  return known ? <Navigate to="/" replace /> : <p className="muted">لحظة، بنتأكد من الحساب…</p>
+}
 
 export default function App() {
   const me = useMe()
@@ -43,7 +51,7 @@ export default function App() {
           <Route path="notifications" element={<Notifications />} />
           <Route path="performance" element={<Performance />} />
           <Route path="org" element={<Org />} />
-          <Route path="settings" element={<Settings />} />
+          <Route path="settings" element={<OwnerOnly><Settings /></OwnerOnly>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

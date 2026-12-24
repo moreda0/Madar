@@ -73,6 +73,8 @@ export const useSync = create<SyncState>()(() => ({ status: getSyncConfig() ? 'c
 const setStatus = (p: Partial<SyncState>) => useSync.setState(p)
 
 export const isOwnerRole = (role?: string) => role === 'owner' || role === 'owner-new'
+/** Madar's settings are the owner's alone (or whoever is on this device, without a server) */
+export const useIsOwner = () => useSync((s) => s.status === 'off' || isOwnerRole(s.role))
 /** signed in, but not let into the workspace (yet) */
 export const isBlocked = (role?: string) => role === 'not-invited' || needsCode(role)
 export const needsCode = (role?: string) => role === 'needs-code' || role === 'bad-code' || role === 'locked'
@@ -816,7 +818,7 @@ class MeetingError extends Error {
 async function callMeetings(body: FormData | object) {
   const c = getClient()
   const st = useSync.getState()
-  if (!c || !st.email || isBlocked(st.role)) throw new Error(g('لازم المزامنة أونلاين تكون شغالة ومتسجلة دخول (من الإعدادات).'))
+  if (!c || !st.email || isBlocked(st.role)) throw new Error(g('لازم المزامنة أونلاين تكون شغالة ومتسجلة دخول.'))
   if (!navigator.onLine) throw new Error(g('مفيش نت دلوقتي. الاجتماع متسجل عندك، جربي تاني لما النت يرجع.'))
   const { data, error } = await c.functions.invoke('madar-meetings', { body })
   if (error) {

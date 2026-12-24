@@ -2,11 +2,12 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { useCompanyMap } from '../lib/access'
-import { requestSystemNotifications } from '../lib/reminders'
+import { useIsOwner } from '../lib/sync'
 import type { NotificationKind } from '../lib/types'
 import { fmtShortDate, fmtTime, isToday, ink } from '../lib/utils'
 import { Empty } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { PushCard } from '../components/PushCard'
 import { syncOn } from '../components/Sync'
 import { g } from '../lib/words'
 
@@ -24,6 +25,7 @@ const KIND: Record<NotificationKind, { icon: string; color: string; label: strin
 
 export function Notifications() {
   const me = useStore((s) => s.currentUserId)!
+  const isOwner = useIsOwner()
   const waReady = useStore((s) => { const u = s.users.find((x) => x.id === s.currentUserId); return !!u?.phone && u.waOptIn !== false })
   const all = useStore((s) => s.notifications)
   const markRead = useStore((s) => s.markRead)
@@ -31,10 +33,8 @@ export function Notifications() {
   const clearRead = useStore((s) => s.clearRead)
   const openTask = useUI((s) => s.openTask)
   const filter = useUI((s) => s.companyFilter)
-  const toast = useUI((s) => s.toast)
   const companies = useCompanyMap()
   const [onlyUnread, setOnlyUnread] = useState(false)
-  const [perm, setPerm] = useState<string>(() => ('Notification' in window ? Notification.permission : 'unsupported'))
 
   const list = all
     .filter((n) => n.userId === me && (filter === 'all' || n.companyId === filter) && (!onlyUnread || !n.read))
@@ -54,26 +54,7 @@ export function Notifications() {
         <button className="btn ghost sm" onClick={() => clearRead(me)}>{g('امسحي المقروء')}</button>
       </div>
 
-      {perm !== 'granted' && perm !== 'unsupported' && (
-        <div className="card glow row wrap" style={{ gap: 14 }}>
-          <Icon name="bell" size={28} style={{ color: 'var(--cyan-2)' }} />
-          <div style={{ flex: 1, minWidth: 200 }}>
-            <div style={{ fontWeight: 600 }}>{g('فعّلي إشعارات الجهاز')}</div>
-            <div className="soft" style={{ fontSize: 13 }}>عشان التذكيرات توصلك حتى لو التطبيق مش قدامك.</div>
-          </div>
-          <button
-            className="btn primary"
-            onClick={async () => {
-              const p = await requestSystemNotifications()
-              setPerm(p)
-              if (p === 'granted') toast({ title: 'تمام، الإشعارات اتفعلت', tone: 'ok' })
-              else if (p === 'denied') toast({ title: 'الإشعارات مقفولة من المتصفح', body: g('تقدري تفتحيها من إعدادات الموقع'), tone: 'warn' })
-            }}
-          >
-            {g('فعّلي')}
-          </button>
-        </div>
-      )}
+      <PushCard />
 
       {list.length === 0 && <div className="card"><Empty icon="bell" title={onlyUnread ? g('قريتي كل حاجة') : 'مفيش تنبيهات'} /></div>}
       {[{ t: 'النهارده', items: today }, { t: 'قبل كده', items: earlier }].map((g) =>
@@ -113,7 +94,7 @@ export function Notifications() {
         ) : null,
       )}
 
-      {syncOn() && !waReady && (
+      {isOwner && syncOn() && !waReady && (
         <Link to="/settings" className="card row wrap" style={{ gap: 14, color: 'inherit' }}>
           <Icon name="whatsapp" size={28} style={{ color: 'var(--green)' }} />
           <div style={{ flex: 1, minWidth: 200 }}>

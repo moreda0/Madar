@@ -8,6 +8,7 @@ import type { Task } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
 import { Empty, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { PushCard } from '../components/PushCard'
 import { g } from '../lib/words'
 
 const byUrgency = (a: Task, b: Task) =>
@@ -51,6 +52,8 @@ export function Today() {
         <div className="muted" style={{ fontSize: 13 }}>{fmtDay(now)}</div>
         <h1>{greeting()} يا {me.name.split(' ')[0]}</h1>
       </div>
+
+      <PushCard brief />
 
       <div className="grid grid-3">
         <div className="card glow row span-2" style={{ gap: 16 }}>
