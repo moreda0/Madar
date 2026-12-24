@@ -5,7 +5,7 @@
 ## اللي فيه
 - شركات متعددة + شاشة "اليوم" موحدة وفلتر لكل شركة بلونها
 - هيكل تنظيمي: شركة ← قطاعات ← إدارات ← فرق، ومدير لكل وحدة
-- صلاحيات: مدير عام / مدير / موظف (الشخص ممكن يبقى في أكتر من شركة بصلاحيات مختلفة)
+- صلاحيات: مدير عام / مدير / مشاهد / موظف (الشخص ممكن يبقى في أكتر من شركة بصلاحيات مختلفة)
 - مهام: قائمة، كانبان بالسحب، تقويم شهري، مهام فرعية، تعليقات، أولوية، ميعاد وتذكير
 - تنبيهات داخل التطبيق + إشعارات الجهاز: تكليف، تعليق، تغيير حالة، تذكير قبل الميعاد، تأخير
 - حضور وانصراف بالموقع (GPS + نطاق حول المقر) أو بكود QR / كود يدوي (السيرفر بيراجع الكود)، مربوط بخطة مهام اليوم، ولوحة حضور الفريق للمديرين
@@ -37,7 +37,7 @@ GPS, camera QR scanning, system notifications and install need HTTPS (or localho
 Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`. All of them can be run again. The project's address is written once, in `push.sql`. `undo-0.14.sql` puts the 0.13 rules back.
 
 - The app never writes to `records` directly. It calls `push_records` with each edit and the version it started from; the server checks the person's role (`private.guard`) and merges field by field (`private.merge3`, the twin of `src/lib/merge.ts`; both run `tests/merge-cases.json`). Refused edits are undone on the device.
-- Reading is limited by the `records_read` policy: own records, the units a manager leads, or the whole company for its admin. `workspace_members` is not readable at all.
+- Reading is limited by the `records_read` policy: own records, the units a manager leads, or the whole company for its admin and for a viewer, who changes only their own work. `workspace_members` is not readable at all.
 - First sign-in needs the invite code shown to the admin in Org → Team. `new_invite` makes a new one and cuts off the account that used the old one.
 - Removing someone from their last company removes their sign-in. Deleting a company keeps its records marked `deleted_with`, and `restore_company` brings them back.
 - Functions: `madar-assistant` verifies the JWT; `madar-push`, `madar-meetings`, `madar-whatsapp` and `madar-odoo` run with JWT verification off and check the caller themselves.
