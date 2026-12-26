@@ -184,9 +184,12 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
 
   if (!t) return { text: 'قولي محتاج إيه 🙂', suggestions: suggest() }
 
+  // these companies' attendance is recorded in Odoo, so there is nothing to check in to here
+  const odooOnly = myCompanies.length > 0 && myCompanies.every((c) => c.odooLinked)
   /* attendance: "سجلي حضور" is a check-in, not a task called "حضور" */
   if (/^(سجل|سجلي|اعمل|اعملي|عاوزه|عايزه|عاوز|عايز)( اسجل| اعمل| تسجيل)? (ال)?(حضور|حضوري|انصراف|انصرافي|بصمه)( |$)/.test(t)) {
     const out = has(t, 'انصراف')
+    if (odooOnly) return { text: 'الحضور والانصراف بيتسجلوا على أودو، وبيظهروا هنا خلال 10 دقايق.', actions: [{ type: 'open', path: '/attendance', label: 'صفحة الحضور' }] }
     return { text: out ? 'الانصراف بيتسجل من صفحة الحضور، ومعاه ملخص يومك.' : 'الحضور بيتسجل من صفحته، بالموقع أو بكود الشركة.', actions: [{ type: 'open', path: '/attendance', label: out ? 'سجل انصراف' : 'سجل حضور' }] }
   }
 
@@ -283,8 +286,8 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
     const rec = d.attendance.filter((a) => a.userId === d.me && isToday(a.checkInAt))
     const txt = rec.length
       ? rec.map((a) => `سجلت حضور ${d.companies.find((c) => c.id === a.companyId)?.short ?? ''} الساعة ${fmtTime(a.checkInAt)}${a.late ? ' (متأخر)' : ''}${a.checkOutAt ? `، وانصراف ${fmtTime(a.checkOutAt)}` : ''}`).join('\n')
-      : 'لسه ما سجلتش حضور النهارده.'
-    return { text: txt, actions: [{ type: 'open', path: '/attendance', label: rec.length ? 'صفحة الحضور' : 'سجل حضور' }] }
+      : odooOnly ? 'حضورك النهارده لسه ما وصلش من أودو.' : 'لسه ما سجلتش حضور النهارده.'
+    return { text: txt, actions: [{ type: 'open', path: '/attendance', label: rec.length || odooOnly ? 'صفحة الحضور' : 'سجل حضور' }] }
   }
 
   /* week */
@@ -304,7 +307,7 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
   /* brief */
   if (has(t, 'ملخص', 'عندي ايه', 'ورايا', 'النهارده', 'انهارده', 'يومي', 'اعمل ايه', 'ابدا بايه', 'ابدأ', 'اولوي', 'برنامج')) {
     const l = late(mine)
-    const checked = d.attendance.some((a) => a.userId === d.me && isToday(a.checkInAt))
+    const checked = odooOnly || d.attendance.some((a) => a.userId === d.me && isToday(a.checkInAt))
     const top = [...l, ...today.filter((x) => !l.includes(x))].sort((a, b) => PRIORITY_WEIGHT[a.priority] - PRIORITY_WEIGHT[b.priority])
     const parts = [
       `${greet(now)} يا ${name}.`,

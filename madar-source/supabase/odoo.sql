@@ -17,6 +17,7 @@ create table if not exists public.odoo_connections (
   updated_at  timestamptz not null default now()
 );
 alter table public.odoo_connections add column if not exists odoo_company_id int; -- when one Odoo database holds several companies
+alter table public.odoo_connections add column if not exists links jsonb not null default '{}'; -- Odoo employee id -> Madar person, picked by the owner
 alter table public.odoo_connections enable row level security;
 revoke all on public.odoo_connections from anon, authenticated;
 

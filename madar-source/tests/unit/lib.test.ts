@@ -253,3 +253,10 @@ describe('a reminder of open tasks every 10 minutes', () => {
     expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/nag.ts'))
   })
 })
+
+describe('a company linked to Odoo', () => {
+  const rec = (id: string, checkInAt: string, late: boolean, method: AttendanceRecord['method']): AttendanceRecord => ({ id, userId: 'u', companyId: 'c', checkInAt, late, method, plannedTaskIds: [] })
+  const attendance = [rec('a', '2026-12-22T12:00:00Z', true, 'gps'), rec('b', '2026-12-23T07:00:00Z', false, 'odoo')]
+  const detail = (c: Company) => monthScore({ tasks: [], attendance, ratings: [], companies: [c] }, 'u', 'c', '2026-12').parts.find((p) => p.key === 'punctuality')!.value
+  it('is judged by Odoo alone', () => expect([detail(day), detail({ ...day, odooLinked: true })]).toEqual([0.5, 1]))
+})

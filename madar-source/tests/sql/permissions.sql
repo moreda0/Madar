@@ -179,6 +179,20 @@ select t.push('attendance', 'a4', jsonb_build_object('id', 'a4', 'companyId', 'c
 select t.ok('proven', not t.get('attendance', 'a4') ? 'unverified');
 select verify_qr('c1', 'x') from generate_series(1, 10) \g /dev/null
 select t.ok('guessing is stopped', verify_qr('c1', 'ABCDEF') = 'locked');
+-- a check-in that came from Odoo: only the day's plan, only once, only their own
+reset role;
+insert into records (kind, id, data) select 'attendance', id, jsonb_build_object('id', id, 'companyId', 'c1', 'userId', who, 'method', 'odoo', 'checkInAt', to_char(now() at time zone 'UTC' - ago, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), 'plannedTaskIds', '[]'::jsonb)
+  from (values ('odoo_c1_1', 'u4', interval '1 hour'), ('odoo_c1_2', 'u4', interval '2 days'), ('odoo_c1_3', 'u5', interval '1 hour')) v(id, who, ago);
+set role authenticated;
+select t.as('emp');
+select t.ok('odoo times stay', t.edit('attendance', 'odoo_c1_1', '{"checkInAt":"2026-01-01T07:00:00Z"}') = 'forbidden');
+select t.ok('odoo plan', t.edit('attendance', 'odoo_c1_1', '{"plannedTaskIds":["x"]}') = 'ok');
+select t.ok('odoo plan once', t.edit('attendance', 'odoo_c1_1', '{"plannedTaskIds":["y"]}') = 'forbidden');
+select t.ok('odoo old day', t.edit('attendance', 'odoo_c1_2', '{"plannedTaskIds":["x"]}') = 'forbidden');
+select t.ok('odoo someone else', t.edit('attendance', 'odoo_c1_3', '{"plannedTaskIds":["x"]}') <> 'ok');
+reset role;
+delete from records where id like 'odoo_c1_%';
+set role authenticated;
 select t.as('peer'), t.ok('peer sees no attendance', t.sees('attendance') = '');
 select t.as('lead'), t.ok('lead does', t.sees('attendance') = 'a1,a3,a4'), t.ok('lead fixes a forgotten check-out', t.edit('attendance', 'a3', jsonb_build_object('checkOutAt', now())) = 'ok' and (t.get('attendance', 'a3') -> 'checkOutFixed')::boolean);
 

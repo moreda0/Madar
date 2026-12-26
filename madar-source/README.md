@@ -44,6 +44,7 @@ Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`, 
 - `private.backup` copies the records every night into `private.backups` (14 days, then one a week up to 60 days). Only the owner can list or restore them, in Settings; a restore first copies how things are now. They live in the same database, so the app also asks the owner to download a file once a week.
 - Removing someone from their last company removes their sign-in. Deleting a company keeps its records marked `deleted_with`, and `restore_company` brings them back.
 - Functions: `madar-assistant` verifies the JWT; `madar-push`, `madar-meetings`, `madar-whatsapp` and `madar-odoo` run with JWT verification off and check the caller themselves.
+- `madar-odoo`: once a company is linked, attendance comes from Odoo only. Employees are matched by email or Odoo login, phone, then name, never on a value two people share; the owner picks the rest in Settings. Odoo's keys last three months at most, and the owner gets an alert when one stops working. Odoo Online opens its API on the Custom plan only.
 - `madar-whatsapp` needs its own cron job (every 2 minutes, body `{"tick": true}`), made from Supabase → Integrations → Cron.
 
 ## Meetings → minutes + tasks

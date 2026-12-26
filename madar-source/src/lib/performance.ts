@@ -78,8 +78,9 @@ export interface AttendanceMonth {
 export const deliveredAt = (t: Task) => (t.status === 'done' || t.status === 'review' ? t.submittedAt ?? t.completedAt : undefined)
 
 export function attendanceMonth(data: ScoreInput, userId: ID, companyId: ID, key: string, now = new Date()): AttendanceMonth {
-  const all = data.attendance.filter((a) => a.userId === userId && a.companyId === companyId)
   const company = data.companies?.find((c) => c.id === companyId)
+  // linked to Odoo: only Odoo's check-ins count, so the ones made in Madar before the link don't judge anyone
+  const all = data.attendance.filter((a) => a.userId === userId && a.companyId === companyId && (!company?.odooLinked || a.method === 'odoo'))
   // the working day a check-in belongs to: after midnight on a night shift is still yesterday
   const shiftDay = (a: AttendanceRecord) => (company ? shiftOf(company, a.checkInAt).day : dayOf(a.checkInAt))
   const days = new Map<string, AttendanceRecord[]>()

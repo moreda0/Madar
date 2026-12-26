@@ -9,6 +9,10 @@ export interface OdooResult {
   employees?: number
   matched?: number
   unmatchedEmployees?: { id: number; name: string; email: string | null }[]
+  /** matched on their own, or picked by the owner (userId null = picked as "not in Madar") */
+  people?: { id: number; name: string; email: string | null; userId: string | null; picked: boolean }[]
+  /** the company's usual week in Odoo, days 0 = Sunday */
+  schedule?: { name: string; from: string; to: string; days: number[]; mixed: boolean; others: string[] } | null
   pulled?: number
   added?: number
   changed?: number
@@ -35,7 +39,7 @@ export const ODOO_ERRORS: Record<string, string> = {
   'bad-url': 'الرابط ده مش رابط أودو. اكتبه زي ما بتفتحه في المتصفح، مثلًا https://mycompany.odoo.com',
   'need-db': 'محتاجين اسم قاعدة البيانات (Database) بتاعة أودو. تلاقيها في صفحة الدخول بتاعة أودو أو اسأل عنها مسؤول السيستم.',
   'bad-db': 'اسم قاعدة البيانات مش مظبوط.',
-  'bad-login': 'أودو رفض الدخول. اتأكد من الإيميل ومفتاح الـ API (ولو أودو أونلاين، الربط محتاج باقة Custom).',
+  'bad-login': 'أودو رفض الدخول. اتأكد من الإيميل، ولو المفتاح قديم اعمل واحد جديد (بينتهي كل 3 شهور بالكتير). ولو أودو أونلاين، الربط محتاج باقة Custom.',
   unreachable: 'مش قادرين نوصل لسيرفر أودو. لو السيرفر جوه الشركة بس، لازم يبقى متاح على النت.',
   'odoo-error': 'أودو رجّع خطأ.',
   'not-configured': 'أودو لسه مش مربوط للشركة دي.',
@@ -49,7 +53,7 @@ export const ODOO_ERRORS: Record<string, string> = {
 }
 
 /** Calls the function; throws an Arabic message */
-export async function odoo<T = OdooConnection>(action: 'status' | 'sync' | 'resync' | 'disconnect' | 'configure', extra: Record<string, unknown> = {}): Promise<T> {
+export async function odoo<T = OdooConnection>(action: 'status' | 'sync' | 'resync' | 'disconnect' | 'configure' | 'link', extra: Record<string, unknown> = {}): Promise<T> {
   const c = getClient()
   const st = useSync.getState()
   if (!c || !st.email) throw new Error('لازم المزامنة أونلاين تكون شغالة ومتسجل دخول.')

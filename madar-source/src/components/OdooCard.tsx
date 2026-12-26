@@ -4,7 +4,8 @@ import { roleIn } from '../lib/access'
 import { useSync } from '../lib/sync'
 import { odoo, type OdooConnection } from '../lib/odoo'
 import type { Company } from '../lib/types'
-import { fmtDay, fmtTime } from '../lib/utils'
+import { DEFAULT_WORKDAYS, monthKey } from '../lib/performance'
+import { DAY_NAMES, fmtDay, fmtTime } from '../lib/utils'
 import { CompanyTag } from './ui'
 import { Icon } from './Icon'
 import { syncOn } from './Sync'
@@ -51,25 +52,44 @@ export function OdooCard() {
 function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; conn: OdooConnection | null; isOwner: boolean; onChange: (c: OdooConnection | null) => void }) {
   const updateCompany = useStore((s) => s.updateCompany)
   const toast = useUI((s) => s.toast)
+  const users = useStore((s) => s.users)
+  const memberships = useStore((s) => s.memberships)
+  const team = users.filter((u) => memberships.some((m) => m.userId === u.id && m.companyId === company.id))
   const [busy, setBusy] = useState('')
   const [error, setError] = useState('')
   const [editing, setEditing] = useState(false)
-  const [form, setForm] = useState({ url: '', db: '', login: '', apiKey: '' })
+  const [form, setForm] = useState({ url: '', db: '', login: '', apiKey: '', since: '' })
   const r = conn?.lastResult
   const err = r?.lastError && (!r.at || r.lastError.at > r.at) ? r.lastError : null
 
-  const run = async (action: 'sync' | 'resync' | 'configure' | 'disconnect', extra: Record<string, unknown> = {}) => {
+  const run = async (action: 'sync' | 'resync' | 'configure' | 'disconnect' | 'link', extra: Record<string, unknown> = {}) => {
     setBusy(action); setError('')
     try {
       const x = await odoo(action, { companyId: company.id, ...extra })
       if (action === 'disconnect') { onChange(null); updateCompany(company.id, { odooLinked: false }) }
-      else { onChange(x); if (!company.odooLinked) updateCompany(company.id, { odooLinked: true, countAbsence: company.countAbsence ?? true }) }
+      else { onChange(x); if (!company.odooLinked) updateCompany(company.id, { odooLinked: true }) }
       return x
     } catch (e) {
       setError((e as Error).message)
       return null
     } finally { setBusy('') }
   }
+
+  const days = company.workDays?.length ? company.workDays : DEFAULT_WORKDAYS
+  const sameHours = !!r?.schedule && r.schedule.from === company.workStart && r.schedule.to === company.workEnd && [...days].sort().join() === [...r.schedule.days].sort().join()
+
+  /** one Odoo employee and who they are in Madar. undefined = not known yet, null = the owner said they aren't in Madar */
+  const personRow = ({ id, name, email, userId }: { id: number; name: string; email: string | null; userId?: string | null }) => (
+    <div key={id} className="row wrap" style={{ gap: 8, padding: '4px 0' }}>
+      <span style={{ flex: 1, minWidth: 160 }}>{name} <span className="muted num" dir="ltr" style={{ fontSize: 12 }}>{email ?? ''}</span></span>
+      <select className="select" style={{ width: 'auto', minWidth: 170 }} aria-label={`${name} مين في مدار`} disabled={!isOwner || !!busy} value={userId === null ? 'none' : userId ?? ''}
+        onChange={(e) => { if (e.target.value) run('link', { employeeId: id, userId: e.target.value === 'none' ? '' : e.target.value }) }}>
+        {userId === undefined && <option value="">اختار…</option>}
+        {team.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}
+        <option value="none">مش في مدار</option>
+      </select>
+    </div>
+  )
 
   const connectForm = (
     <form
@@ -90,6 +110,9 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
       <label className="field"><span>إيميل الدخول على أودو</span>
         <input className="input num" dir="ltr" type="email" required autoComplete="off" value={form.login} onChange={(e) => setForm({ ...form, login: e.target.value })} />
       </label>
+      <label className="field"><span>اسحب الحضور من أول يوم</span>
+        <input className="input" type="date" required value={form.since} onChange={(e) => setForm({ ...form, since: e.target.value })} />
+      </label>
       <label className="field"><span>مفتاح الـ API {conn ? '(سيبه فاضي عشان يفضل القديم)' : ''}</span>
         <input className="input num" dir="ltr" type="password" autoComplete="new-password" required={!conn} value={form.apiKey} onChange={(e) => setForm({ ...form, apiKey: e.target.value })} />
       </label>
@@ -101,7 +124,7 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
           <li>تبويب أمان الحساب (Account Security) ← مفتاح API جديد (New API Key).</li>
           <li>{'اكتب اسم زي "مدار"، وانسخ المفتاح وحطه هنا. أودو مش هيوريهولك تاني.'}</li>
         </ol>
-        <p style={{ margin: '8px 0 0' }}>المفتاح بيتحفظ على سيرفر مدار بس، ومش بيظهر لحد. لو أودو أونلاين، الربط محتاج باقة Custom.</p>
+        <p style={{ margin: '8px 0 0' }}>المفتاح بيتحفظ على سيرفر مدار بس، ومش بيظهر لحد. أودو بينهيه بعد 3 شهور بالكتير، ومدار هينبهك لما ده يحصل. لو أودو أونلاين، الربط محتاج باقة Custom.</p>
       </details>
       <div className="row wrap">
         <button className="btn primary" disabled={!!busy}>{busy === 'configure' ? 'بنجرب الدخول…' : 'اربط وجرب'}</button>
@@ -122,7 +145,7 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
 
       {editing && isOwner ? connectForm : !conn ? (
         isOwner
-          ? <div><button className="btn" onClick={() => { setForm({ url: '', db: '', login: '', apiKey: '' }); setEditing(true) }}><Icon name="plus" size={18} />{' اربط أودو '}{company.short}</button></div>
+          ? <div><button className="btn" onClick={() => { setForm({ url: '', db: '', login: '', apiKey: '', since: `${monthKey()}-01` }); setEditing(true) }}><Icon name="plus" size={18} />{' اربط أودو '}{company.short}</button></div>
           : <span className="muted" style={{ fontSize: 13 }}>صاحب مدار هو اللي يربط أودو.</span>
       ) : (
         <>
@@ -146,12 +169,24 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
           {!!r?.unmatchedEmployees?.length && (
             <details style={{ fontSize: 14 }}>
               <summary style={{ cursor: 'pointer', color: 'var(--amber)' }}>{r.unmatchedEmployees.length} موظف في أودو مش لاقيينهم في مدار</summary>
-              <p className="soft" style={{ margin: '6px 0' }}>بنوصّل بالإيميل، وبعدين الموبايل، وبعدين الاسم. اكتب نفس إيميل الشغل بتاع أودو جنب اسمه في صفحة الهيكل، أو ضيفه.</p>
-              <ul style={{ margin: 0, paddingInlineStart: 20, lineHeight: 1.8 }}>
-                {r.unmatchedEmployees.slice(0, 40).map((e) => <li key={e.id}>{e.name} <span className="muted num" dir="ltr">{e.email ?? ''}</span></li>)}
-              </ul>
+              <p className="soft" style={{ margin: '6px 0' }}>{isOwner ? 'اختار كل واحد فيهم مين في مدار، وحضوره هينزل على طول.' : 'صاحب مدار يقدر يختار كل واحد فيهم مين.'}</p>
+              {r.unmatchedEmployees.map((e) => personRow(e))}
             </details>
           )}
+
+          {!!r?.people?.length && (
+            <details style={{ fontSize: 14 }}>
+              <summary style={{ cursor: 'pointer' }}>مين متوصل بمين</summary>
+              <div style={{ marginTop: 6 }}>{r.people.map((e) => personRow(e))}</div>
+            </details>
+          )}
+          {r?.schedule && !sameHours && (
+            <div className="stack" style={{ gap: 6, fontSize: 14 }}>
+              <span>مواعيد الشركة في أودو: <span className="num">{r.schedule.from}</span> لـ <span className="num">{r.schedule.to}</span>، {r.schedule.days.map((d) => DAY_NAMES[d]).join('، ')}{r.schedule.mixed ? ' (فيه أيام مواعيدها مختلفة، ودي الأكتر تكرارًا)' : ''}. مدار بيحسب التأخير دلوقتي على <span className="num">{company.workStart}</span> لـ <span className="num">{company.workEnd}</span>.</span>
+              {isOwner && <div><button className="btn sm" disabled={!!busy} onClick={async () => { updateCompany(company.id, { workStart: r.schedule!.from, workEnd: r.schedule!.to, workDays: r.schedule!.days }); toast({ title: 'مدار بقى على مواعيد أودو', body: 'عشان الأيام اللي فاتت تتحسب عليها، دوس "اسحب التاريخ كله تاني"', tone: 'ok' }) }}>خلي مدار على مواعيد أودو</button></div>}
+            </div>
+          )}
+          {!!r?.schedule?.others.length && <div className="muted" style={{ fontSize: 13 }}>ليهم مواعيد تانية في أودو، ومدار بيحسبهم على مواعيد الشركة: {r.schedule.others.join('، ')}</div>}
 
           <div className="muted" style={{ fontSize: 12 }}>التأخير بعد <span className="num">{company.workStart}</span> + <span className="num">{company.graceMinutes}</span> دقيقة سماح، والخروج البدري قبل <span className="num">{company.workEnd}</span> بأكتر من فترة السماح. المواعيد وأيام الشغل وحساب الغياب بتتغير من صفحة الهيكل ← إعدادات الشركة.</div>
 
@@ -160,8 +195,8 @@ function CompanyOdoo({ company, conn, isOwner, onChange }: { company: Company; c
               <Icon name="refresh" size={16} /> {busy === 'sync' ? 'بنسحب…' : 'حدّث دلوقتي'}
             </button>
             {isOwner && <button className="btn sm" disabled={!!busy} title="بعد ما تغيّر المواعيد أو الإيميلات" onClick={async () => { const x = await run('resync'); if (x) toast({ title: 'اتحسب التاريخ كله من جديد', tone: 'ok' }) }}>{busy === 'resync' ? 'بنعيد الحساب…' : 'اسحب التاريخ كله تاني'}</button>}
-            {isOwner && <button className="btn ghost sm" disabled={!!busy} onClick={() => { setForm({ url: conn.url ?? '', db: conn.db ?? '', login: conn.login ?? '', apiKey: '' }); setEditing(true) }}>غيّر قاعدة البيانات</button>}
-            {isOwner && <button className="btn ghost danger sm" disabled={!!busy} onClick={async () => (await ask(`نفصل أودو ${company.short}؟ الأيام اللي نزلت هتفضل موجودة.`)) && run('disconnect')}>افصل</button>}
+            {isOwner && <button className="btn ghost sm" disabled={!!busy} onClick={() => { setForm({ url: conn.url ?? '', db: conn.db ?? '', login: conn.login ?? '', apiKey: '', since: conn.since ?? `${monthKey()}-01` }); setEditing(true) }}>غيّر قاعدة البيانات</button>}
+            {isOwner && <button className="btn ghost danger sm" disabled={!!busy} onClick={async () => (await ask(`نفصل أودو ${company.short}؟ الأيام اللي نزلت هتفضل موجودة، والموظفين هيرجعوا يسجلوا حضورهم من مدار.`)) && run('disconnect')}>افصل</button>}
           </div>
         </>
       )}

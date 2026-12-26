@@ -32,6 +32,7 @@ export function Attendance() {
   const tasks = useStore((s) => s.tasks)
   const checkIn = useStore((s) => s.checkIn)
   const checkOut = useStore((s) => s.checkOut)
+  const savePlan = useStore((s) => s.setPlan)
   const updateTask = useStore((s) => s.updateTask)
   const toast = useUI((s) => s.toast)
   const filter = useUI((s) => s.companyFilter)
@@ -70,10 +71,15 @@ export function Attendance() {
   const isShiftToday = (a: AttendanceRecord) => shiftOf(company, a.checkInAt).day === today
   const byTime = (a: AttendanceRecord, b: AttendanceRecord) => a.checkInAt.localeCompare(b.checkInAt)
   const mineHere = attendance.filter((a) => a.userId === me && a.companyId === company.id)
-  // Odoo's check-ins arrive on their own; the Madar check-in stays for the daily plan
-  const open = mineHere.filter((a) => a.method !== 'odoo' && isOpenShift(a)).sort(byTime).at(-1)
-  const forgotten = mineHere.filter((a) => a.method !== 'odoo' && isForgotten(a)).sort(byTime).at(-1)
+  // linked to Odoo: people check in there, and here they only see it and pick the day's plan
+  const linked = !!company.odooLinked
+  const open = linked ? undefined : mineHere.filter((a) => a.method !== 'odoo' && isOpenShift(a)).sort(byTime).at(-1)
+  const forgotten = linked ? undefined : mineHere.filter((a) => a.method !== 'odoo' && isForgotten(a)).sort(byTime).at(-1)
   const fromOdoo = mineHere.filter((a) => a.method === 'odoo' && isShiftToday(a)).sort(byTime)
+  const odooIn = linked ? fromOdoo[0] : undefined
+  const odooOut = fromOdoo.at(-1)?.checkOutAt ? fromOdoo.at(-1) : undefined
+  /** today's plan is chosen: with the check-in, or on Odoo's */
+  const planOf = open ?? (odooIn?.plannedTaskIds.length ? odooIn : undefined)
   const history = attendance.filter((a) => a.userId === me).sort((a, b) => +new Date(b.checkInAt) - +new Date(a.checkInAt)).slice(0, 10)
 
   const finishCheckIn = (rec: Pick<AttendanceRecord, 'method' | 'location' | 'distanceM' | 'insideFence' | 'unverified'>) => {
@@ -122,7 +128,8 @@ export function Attendance() {
 
   const team = watchedBy({ units, memberships }, me, company.id)
   const workedMins = open ? minutesBetween(open.checkInAt, new Date()) : 0
-  const plannedTasks = open ? tasks.filter((t) => open.plannedTaskIds.includes(t.id)) : []
+  const plannedTasks = planOf ? tasks.filter((t) => planOf.plannedTaskIds.includes(t.id)) : []
+  const canPick = !planOf && (!linked || (!!odooIn && !odooOut))
 
   return (
     <div className="stack" style={{ gap: 18 }}>
@@ -135,7 +142,7 @@ export function Attendance() {
         <span className="muted">مواعيد العمل <span className="num">{company.workStart} - {company.workEnd}</span></span>
         {company.odooLinked && <span className="chip" style={{ fontSize: 12 }}>الحضور جاي من أودو</span>}
         <span className="spacer" />
-        {role === 'admin' && <button className="btn sm" onClick={() => setQrOpen(true)}><Icon name="qr" size={16} /> كود الحضور للشركة</button>}
+        {role === 'admin' && !linked && <button className="btn sm" onClick={() => setQrOpen(true)}><Icon name="qr" size={16} /> كود الحضور للشركة</button>}
       </div>
 
       {forgotten && (
@@ -151,7 +158,19 @@ export function Attendance() {
 
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <div className="card stack" style={{ alignItems: 'center', textAlign: 'center', gap: 14 }}>
-          {!open ? (
+          {linked ? (
+            <>
+              <Icon name={odooIn ? 'check' : 'clock'} size={34} stroke={2} />
+              <h3>{!odooIn ? 'حضورك النهارده لسه ما وصلش' : odooOut ? 'انصرفت' : 'حاضر'}</h3>
+              {odooIn && (
+                <div style={{ fontSize: 15 }}>
+                  الحضور <span className="num">{fmtTime(odooIn.checkInAt)}</span>{odooIn.late ? ' (متأخر)' : ''}
+                  {odooOut ? <> · الانصراف <span className="num">{fmtTime(odooOut.checkOutAt!)}</span>{odooOut.earlyLeave ? ' (بدري)' : ''}</> : null}
+                </div>
+              )}
+              <div className="soft" style={{ fontSize: 13 }}>سجل حضورك وانصرافك على أودو، وهيظهروا هنا لوحدهم خلال 10 دقايق.</div>
+            </>
+          ) : !open ? (
             <>
               <div className="seg" role="group" aria-label="طريقة التسجيل">
                 <button className={method === 'gps' ? 'on' : ''} aria-pressed={method === 'gps'} onClick={() => setMethod('gps')}><Icon name="gps" size={16} /> بالموقع</button>
@@ -169,13 +188,6 @@ export function Attendance() {
                   : 'امسح الكود المتعلق في الشركة أو اكتبه'}
               </div>
               {error && <div className="tone-late" style={{ fontSize: 14 }} role="alert">{error}</div>}
-              {fromOdoo.length > 0 && (
-                <div className="soft" style={{ fontSize: 13 }}>
-                  أودو سجّل حضورك النهارده <span className="num">{fmtTime(fromOdoo[0].checkInAt)}</span>{fromOdoo[0].late ? ' (متأخر)' : ''}
-                  {fromOdoo.at(-1)!.checkOutAt ? <> وانصرافك <span className="num">{fmtTime(fromOdoo.at(-1)!.checkOutAt!)}</span>{fromOdoo.at(-1)!.earlyLeave ? ' (بدري)' : ''}</> : null}
-                  . سجل هنا بس لو عايز تختار خطة اليوم.
-                </div>
-              )}
             </>
           ) : (
             <>
@@ -191,12 +203,13 @@ export function Attendance() {
 
         <div className="card stack">
           <div className="card-head" style={{ marginBottom: 4 }}>
-            <h3>{open ? 'خطة النهارده' : 'هتشتغل على إيه النهارده؟'}</h3>
+            <h3>{planOf ? 'خطة النهارده' : 'هتشتغل على إيه النهارده؟'}</h3>
             <span className="spacer" />
-            <span className="num muted">{open ? `${plannedTasks.filter((t) => t.status === 'done').length}/${plannedTasks.length}` : planned.length}</span>
+            <span className="num muted">{planOf ? `${plannedTasks.filter((t) => t.status === 'done').length}/${plannedTasks.length}` : canPick ? planned.length : ''}</span>
           </div>
-          {!open && myTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{'مفيش مهام مفتوحة عليك في '}{company.short}</span>}
-          {!open && myTasks.map((t) => {
+          {!planOf && !canPick && <span className="muted" style={{ fontSize: 14 }}>{odooOut ? 'اليوم خلص من غير خطة.' : 'هتختار خطة يومك أول ما حضورك يوصل من أودو.'}</span>}
+          {canPick && myTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{'مفيش مهام مفتوحة عليك في '}{company.short}</span>}
+          {canPick && myTasks.map((t) => {
             const on = planned.includes(t.id)
             return (
               <label key={t.id} className="row" style={{ cursor: 'pointer', padding: '6px 0' }}>
@@ -206,8 +219,8 @@ export function Attendance() {
               </label>
             )
           })}
-          {open && plannedTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>ما اخترتش مهام مع الحضور</span>}
-          {open && plannedTasks.map((t) => (
+          {planOf && plannedTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>ما اخترتش مهام مع الحضور</span>}
+          {planOf && plannedTasks.map((t) => (
             <div key={t.id} className="row">
               <button className={`check ${t.status === 'done' ? 'on' : ''}`} aria-pressed={t.status === 'done'} aria-label={t.title} onClick={() => updateTask(t.id, { status: t.status === 'done' ? 'doing' : 'done' }, me)}>
                 {t.status === 'done' && <Icon name="check" size={15} stroke={2.6} />}
@@ -215,7 +228,10 @@ export function Attendance() {
               <span style={{ flex: 1, textDecoration: t.status === 'done' ? 'line-through' : 'none', color: t.status === 'done' ? 'var(--muted)' : undefined }}>{t.title}</span>
             </div>
           ))}
-          {!open && <div className="muted" style={{ fontSize: 12 }}>المهام دي هتتربط بيوم الحضور، وفي الانصراف هنوريك خلصت منها كام.</div>}
+          {canPick && linked && myTasks.length > 0 && (
+            <button className="btn primary" disabled={!planned.length} onClick={() => { savePlan(odooIn!.id, planned); setPlan(null); toast({ title: 'خطة اليوم اتحفظت', body: `${planned.length} مهام`, tone: 'ok' }) }}>احفظ خطة اليوم</button>
+          )}
+          {canPick && <div className="muted" style={{ fontSize: 12 }}>{linked ? 'المهام دي هتتربط بيوم حضورك. الخطة بتتختار مرة واحدة في اليوم.' : 'المهام دي هتتربط بيوم الحضور، وفي الانصراف هنوريك خلصت منها كام.'}</div>}
         </div>
       </div>
 
@@ -228,7 +244,7 @@ export function Attendance() {
               <thead><tr><th>الاسم</th><th>الحالة</th><th>الحضور</th><th>الانصراف</th><th>الطريقة</th><th>خطة اليوم</th><th><span className="sr-only">إجراءات</span></th></tr></thead>
               <tbody>
                 {team.map((m) => {
-                  const all = attendance.filter((a) => a.userId === m.userId && a.companyId === company.id)
+                  const all = attendance.filter((a) => a.userId === m.userId && a.companyId === company.id && (!linked || a.method === 'odoo'))
                   const day = all.filter(isShiftToday).sort(byTime)
                   const r = day[0]
                   const last = day.at(-1)

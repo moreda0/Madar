@@ -2,14 +2,15 @@
 //
 // Each Madar company can have its own Odoo database. From each one it pulls check-ins/outs
 // (hr.attendance), approved time off (hr.leave) and public holidays (resource.calendar.leaves),
-// matches each Odoo employee to a Madar person (work email, then phone, then name), decides
-// late / left early from that company's hours, and saves them as normal Madar records, so they
+// matches each Odoo employee to a Madar person (picked by the owner, then email, phone and name,
+// never on a value two people share), decides late / left early from that company's hours, and saves them as normal Madar records, so they
 // count in the monthly commitment score.
 //
 //   {tick: true}                                            Cron, every 10 minutes (supabase/odoo.sql): every connection
 //   {action: 'status'}                                      admins: their own companies' connections and last results (never a key)
 //   {action: 'sync', companyId}                             that company's admin: pull now
 //   {action: 'configure', companyId, url, db, login, apiKey, tz?, since?, odooCompanyId?}   owner: test + save, then pull
+//   {action: 'link', companyId, employeeId, userId}         owner: this Odoo employee is that Madar person ('' = nobody, null = forget)
 //   {action: 'resync', companyId}                           owner: pull the whole history again
 //   {action: 'disconnect', companyId}                       owner: forget the connection (imported days stay)
 //
@@ -32,7 +33,7 @@ const db = () => createClient(env('SUPABASE_URL'), env('SUPABASE_SERVICE_ROLE_KE
 
 /* ---------- Odoo client ---------- */
 
-interface Cfg { company_id: string; url: string; db: string; login: string; api_key: string; tz: string; cursor: string | null; since: string | null; last_sync: string | null; last_result: Rec | null; odoo_company_id: number | null }
+interface Cfg { company_id: string; url: string; db: string; login: string; api_key: string; tz: string; cursor: string | null; since: string | null; links?: Record<string, string> | null; last_sync: string | null; last_result: Rec | null; odoo_company_id: number | null }
 
 class Odoo {
   mode: 'json2' | 'jsonrpc' | null = null
@@ -116,6 +117,12 @@ class Odoo {
     }
   }
 
+  /** the fields of `wanted` this Odoo version has: they differ between versions, and asking for a missing one fails the whole call */
+  async fields(model: string, wanted: string[]) {
+    const have: Rec = await this.call(model, 'fields_get', { attributes: ['type'] })
+    return wanted.filter((f) => f in have)
+  }
+
   async searchReadAll(model: string, domain: unknown[], fields: string[], context: Rec, order = 'id asc', cap = 20000) {
     const out: Rec[] = []
     for (let offset = 0; offset < cap; offset += 500) {
@@ -163,6 +170,74 @@ const normName = (s?: string | false) =>
   String(s || '').toLowerCase().replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim()
 const m2o = (v: unknown): [number, string] | null => (Array.isArray(v) && v.length ? [Number(v[0]), String(v[1] ?? '')] : null)
 
+/** 8.5 -> "08:30" */
+const clock = (h: number) => { const m = Math.min(Math.round(h * 60), 1439); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
+
+/**
+ * Odoo employee id -> Madar person. What the owner picked wins; then email (work email or Odoo login), phone and name.
+ * A value counts only when one person on each side has it, and nobody in Madar gets two employees:
+ * a wrong match would put someone's attendance on a colleague, so in doubt it stays unmatched for the owner to pick.
+ */
+function matchPeople(employees: Rec[], team: Rec[], links: Record<string, string>) {
+  const out = new Map<number, Rec>()
+  const taken = new Set<string>()
+  const byId = new Map(team.map((u) => [u.id, u]))
+  for (const e of employees) {
+    const u = byId.get(links[e.id])
+    if (u) { out.set(e.id, u); taken.add(u.id) }
+  }
+  const email = (s: unknown) => String(s || '').toLowerCase().trim()
+  const phone = (s: string | false | undefined) => { const p = normPhone(s); return p.length >= 9 ? p.slice(-9) : '' }
+  const keys: [(e: Rec) => string[], (u: Rec) => string][] = [
+    [(e) => [email(e.work_email), email(e.login)], (u) => email(u.email)],
+    [(e) => [phone(e.mobile_phone), phone(e.work_phone)], (u) => phone(u.phone)],
+    [(e) => [normName(e.name)], (u) => normName(u.name)],
+  ]
+  // people who left Odoo come after the ones still there, so an old duplicate card doesn't block the current one
+  for (const active of [true, false]) {
+    const list = employees.filter((e) => (e.active !== false) === active)
+    for (const [ofEmp, ofUser] of keys) {
+      const emps = new Map<string, Rec[]>(), users = new Map<string, Rec[]>()
+      for (const e of list) for (const k of new Set(ofEmp(e))) if (k) emps.set(k, [...(emps.get(k) ?? []), e])
+      for (const u of team) { const k = ofUser(u); if (k) users.set(k, [...(users.get(k) ?? []), u]) }
+      const found = new Map<string, Rec[]>()
+      for (const [k, es] of emps) {
+        const us = users.get(k)
+        if (es.length !== 1 || us?.length !== 1 || out.has(es[0].id) || es[0].id in links || taken.has(us[0].id)) continue
+        found.set(us[0].id, [...new Set([...(found.get(us[0].id) ?? []), es[0]])])
+      }
+      for (const [id, es] of found) if (es.length === 1) { out.set(es[0].id, byId.get(id)!); taken.add(id) }
+    }
+  }
+  return out
+}
+
+/** the company's usual week in Odoo, offered to the owner to copy into Madar. Never applied on its own: many leave Odoo's default there */
+async function readSchedule(odoo: Odoo, companyId: number, employees: Rec[], context: Rec) {
+  const [co]: Rec[] = await odoo.call('res.company', 'search_read', { domain: [['id', '=', companyId]], fields: ['resource_calendar_id'], context })
+  const cal = m2o(co?.resource_calendar_id)
+  if (!cal) return null
+  const fields = await odoo.fields('resource.calendar.attendance', ['dayofweek', 'hour_from', 'hour_to', 'day_period', 'display_type'])
+  const lines = (await odoo.searchReadAll('resource.calendar.attendance', [['calendar_id', '=', cal[0]]], fields, context)).filter((l) => l.day_period !== 'lunch' && !l.display_type && l.hour_to > l.hour_from)
+  const days = new Map<number, [number, number]>()
+  for (const l of lines) {
+    const d = (Number(l.dayofweek) + 1) % 7 // Odoo's 0 is Monday, Madar's is Sunday
+    if (!Number.isInteger(d)) return null
+    const x = days.get(d)
+    days.set(d, [Math.min(x?.[0] ?? 24, l.hour_from), Math.max(x?.[1] ?? 0, l.hour_to)])
+  }
+  if (!days.size) return null
+  const usual = (xs: number[]) => xs.reduce((a, b) => (xs.filter((x) => x === b).length > xs.filter((x) => x === a).length ? b : a))
+  const spans = [...days.values()]
+  return {
+    name: cal[1], from: clock(usual(spans.map((x) => x[0]))), to: clock(usual(spans.map((x) => x[1]))), days: [...days.keys()].sort(),
+    /** the days don't all have the same hours */
+    mixed: spans.some((x) => x[0] !== spans[0][0] || x[1] !== spans[0][1]),
+    /** people Odoo puts on another schedule: Madar judges everyone by the company's one */
+    others: employees.filter((e) => e.active !== false && m2o(e.resource_calendar_id) && m2o(e.resource_calendar_id)![0] !== cal[0]).map((e) => e.name).slice(0, 50),
+  }
+}
+
 async function load(kind: string, idLike?: string): Promise<Rec[]> {
   const out: Rec[] = []
   for (let from = 0; ; from += 1000) {
@@ -201,7 +276,14 @@ async function sync(cfg: Cfg, full = false) {
   const context = { allowed_company_ids: oCompanies.map((c) => c.id), tz, active_test: false }
   // one Odoo database can hold several companies: only the chosen one feeds this Madar company
   const only = cfg.odoo_company_id
-  const employees = await odoo.searchReadAll('hr.employee', only ? [['company_id', '=', only]] : [], ['name', 'work_email', 'mobile_phone', 'work_phone', 'company_id'], context)
+  const empFields = await odoo.fields('hr.employee', ['name', 'active', 'work_email', 'mobile_phone', 'work_phone', 'company_id', 'user_id', 'resource_calendar_id'])
+  const employees = await odoo.searchReadAll('hr.employee', only ? [['company_id', '=', only]] : [], empFields, context)
+  const notes: string[] = []
+  try {
+    const ids = employees.map((e) => m2o(e.user_id)?.[0]).filter(Boolean)
+    const logins = new Map((await odoo.searchReadAll('res.users', [['id', 'in', ids]], ['login'], context)).map((u) => [u.id, u.login]))
+    for (const e of employees) e.login = logins.get(m2o(e.user_id)?.[0] ?? 0)
+  } catch (e) { notes.push('logins: ' + (e as Error).message) }
 
   const [users, memberships, companies, units, existing, existingLeaves] = await Promise.all([
     load('users'), load('memberships'), load('companies'), load('units'), load('attendance', `${pre}%`), load('leaves', `${pre}%`),
@@ -209,29 +291,15 @@ async function sync(cfg: Cfg, full = false) {
   const company = companies.find((c) => c.id === cid)
   if (!company) throw new Fail('no-company', 404)
 
-  // match people of this company: work email, then phone, then name (only when nobody else on either side has it)
   const inCo = new Set(memberships.filter((m) => m.companyId === cid).map((m) => m.userId))
-  const byEmail = new Map<string, Rec>(), byPhone = new Map<string, Rec>(), byName = new Map<string, Rec>()
-  const count = (names: string[]) => names.reduce((m, n) => m.set(n, (m.get(n) ?? 0) + 1), new Map<string, number>())
-  const team = users.filter((u) => inCo.has(u.id))
-  const here = count(team.map((u) => normName(u.name))), there = count(employees.map((e) => normName(e.name)))
-  for (const u of team) {
-    if (u.email) byEmail.set(String(u.email).toLowerCase().trim(), u)
-    if (normPhone(u.phone).length >= 9) byPhone.set(normPhone(u.phone).slice(-9), u)
-    const n = normName(u.name)
-    if (here.get(n) === 1 && there.get(n) === 1) byName.set(n, u)
-  }
-  const empUser = new Map<number, Rec>()
-  for (const e of employees) {
-    const u = byEmail.get(String(e.work_email || '').toLowerCase().trim())
-      ?? byPhone.get(normPhone(e.mobile_phone).slice(-9) || '-') ?? byPhone.get(normPhone(e.work_phone).slice(-9) || '-')
-      ?? byName.get(normName(e.name))
-    if (u) empUser.set(e.id, u)
-  }
+  const empUser = matchPeople(employees, users.filter((u) => inCo.has(u.id)), cfg.links ?? {})
 
   // ---- check-ins / outs
   const domain = !full && cfg.cursor ? [['write_date', '>=', cfg.cursor]] : [['check_in', '>=', sinceStr]]
-  const atts = await odoo.searchReadAll('hr.attendance', domain, ['employee_id', 'check_in', 'check_out', 'write_date'], context, 'write_date asc, id asc')
+  const attFields = await odoo.fields('hr.attendance', ['employee_id', 'check_in', 'check_out', 'write_date', 'in_mode', 'state'])
+  // the times people really came: not the one-second entries Odoo adds for an absent day (Absence Management), nor refused ones
+  const real: unknown[] = [...(attFields.includes('in_mode') ? [['in_mode', '!=', 'technical']] : []), ...(attFields.includes('state') ? [['state', '!=', 'refused']] : [])]
+  const atts = await odoo.searchReadAll('hr.attendance', [...domain, ...real], attFields, context, 'write_date asc, id asc')
 
   const old = new Map(existing.map((a) => [a.id, a]))
   const current = new Map(old)
@@ -244,11 +312,18 @@ async function sync(cfg: Cfg, full = false) {
     if (a.write_date && a.write_date > cursor) cursor = a.write_date
     const ref = m2o(a.employee_id)
     const user = ref && empUser.get(ref[0])
+    const was = old.get(`${pre}${a.id}`)
+    if (was && was.userId !== user?.id) {
+      // it was on someone else (or on nobody we know now): that person's day is judged again without it
+      touched.add(`${was.userId} ${shiftOf(company, was.checkInAt, tz).day}`)
+      if (!user) { rows.push({ kind: 'attendance', id: was.id, data: was, deleted: true }); current.delete(was.id) }
+    }
     if (!user) continue
     const checkInAt = fromOdoo(a.check_in)!
     const checkOutAt = fromOdoo(a.check_out)
     const id = `${pre}${a.id}`
-    const prev = old.get(id)
+    const prev = was && was.userId === user.id ? was : undefined
+    if (was) touched.add(`${was.userId} ${shiftOf(company, was.checkInAt, tz).day}`)
     const data: Rec = { ...(prev ?? {}), id, userId: user.id, companyId: cid, checkInAt, method: 'odoo', late: prev?.late ?? false, earlyLeave: prev?.earlyLeave ?? false, plannedTaskIds: prev?.plannedTaskIds ?? [], odooId: a.id }
     if (checkOutAt) data.checkOutAt = checkOutAt; else delete data.checkOutAt
     current.set(id, data)
@@ -257,10 +332,10 @@ async function sync(cfg: Cfg, full = false) {
 
   // ---- days deleted in Odoo during the last 40 days
   const win = new Date(Date.now() - 40 * 864e5)
-  const liveIds = new Set<number>(await odoo.call('hr.attendance', 'search', { domain: [['check_in', '>=', toOdoo(win)]], context }))
+  const liveIds = new Set<number>(await odoo.call('hr.attendance', 'search', { domain: [['check_in', '>=', toOdoo(win)], ...real], context }))
   let removed = 0
   for (const a of existing) {
-    if (Date.parse(a.checkInAt) >= +win && !liveIds.has(Number(a.odooId))) {
+    if (current.has(a.id) && Date.parse(a.checkInAt) >= +win && !liveIds.has(Number(a.odooId))) {
       rows.push({ kind: 'attendance', id: a.id, data: a, deleted: true })
       current.delete(a.id)
       touched.add(`${a.userId} ${shiftOf(company, a.checkInAt, tz).day}`)
@@ -288,7 +363,6 @@ async function sync(cfg: Cfg, full = false) {
 
   // ---- approved time off + public holidays (so those days aren't counted as absence)
   const leaveRows: Rec[] = []
-  const notes: string[] = []
   try {
     const leaves = await odoo.searchReadAll('hr.leave', [['state', '=', 'validate'], ['date_to', '>=', sinceStr]], ['employee_id', 'date_from', 'date_to', 'holiday_status_id'], context)
     for (const l of leaves) {
@@ -338,12 +412,19 @@ async function sync(cfg: Cfg, full = false) {
     if (error) throw new Fail('save-failed', 500, error.message)
   }
 
+  let schedule: Rec | null = null
+  try { schedule = await readSchedule(odoo, only ?? oCompanies[0]?.id, employees, context) } catch (e) { notes.push('schedule: ' + (e as Error).message) }
+
+  const card = (e: Rec) => ({ id: e.id, name: e.name, email: e.work_email || e.login || null })
+  const links = cfg.links ?? {}
   const result = {
     at: new Date().toISOString(), mode: odoo.mode, full,
     odooCompanies: oCompanies.map((c) => c.name),
     odooCompanyList: oCompanies.map((c) => ({ id: c.id, name: c.name })),
-    employees: employees.length, matched: empUser.size,
-    unmatchedEmployees: employees.filter((e) => !empUser.has(e.id)).map((e) => ({ id: e.id, name: e.name, email: e.work_email || null })).slice(0, 200),
+    employees: employees.filter((e) => e.active !== false).length, matched: employees.filter((e) => e.active !== false && empUser.has(e.id)).length,
+    unmatchedEmployees: employees.filter((e) => e.active !== false && !empUser.has(e.id) && !(e.id in links)).map(card).slice(0, 200),
+    people: employees.filter((e) => e.active !== false && (empUser.has(e.id) || e.id in links)).map((e) => ({ ...card(e), userId: empUser.get(e.id)?.id ?? null, picked: e.id in links })).slice(0, 200),
+    schedule,
     pulled: atts.length, added, changed, removed, leaves: leaveRows.length, notes,
   }
   await db().from('odoo_connections').update({ cursor: cursor || null, last_sync: result.at, last_result: result, since: cfg.since ?? since.toISOString().slice(0, 10) }).eq('company_id', cid)
@@ -370,6 +451,18 @@ async function syncSafe(cfg: Cfg, full = false) {
   }
 }
 
+/** Odoo's keys expire (after three months at most), and attendance would just stop coming. Once a day, until it's fixed */
+async function tellOwner(cfg: Cfg) {
+  const { data } = await db().from('workspace_members').select('email').eq('role', 'owner')
+  const emails = (data ?? []).map((m) => String(m.email).toLowerCase())
+  const day = local(new Date().toISOString(), cfg.tz || 'Africa/Cairo').date
+  const rows = (await load('users')).filter((u) => emails.includes(String(u.email ?? '').toLowerCase())).map((u) => {
+    const n = { id: `odookey:${cfg.company_id}:${day}:${u.id}`, userId: u.id, companyId: cfg.company_id, kind: 'attendance', title: 'الحضور واقف: أودو رفض الدخول', body: 'غالبًا مفتاح أودو انتهى. اعمل مفتاح جديد وحطه من الإعدادات.', at: new Date().toISOString(), read: false }
+    return { kind: 'notifications', id: n.id, data: n, deleted: false }
+  })
+  if (rows.length) await db().from('records').upsert(rows, { onConflict: 'kind,id', ignoreDuplicates: true })
+}
+
 async function handle(req: Request) {
   let body: Rec
   try { body = await req.json() } catch { throw new Fail('bad-json') }
@@ -378,7 +471,10 @@ async function handle(req: Request) {
     const out: Rec = {}
     for (const cfg of await allCfgs()) {
       if (cfg.last_sync && Date.now() - Date.parse(cfg.last_sync) < 4 * 60e3) { out[cfg.company_id] = 'recent'; continue }
-      try { const r = await syncSafe(cfg); out[cfg.company_id] = { added: r.added, changed: r.changed } } catch (e) { out[cfg.company_id] = { error: (e as Error).message } }
+      try { const r = await syncSafe(cfg); out[cfg.company_id] = { added: r.added, changed: r.changed } } catch (e) {
+        out[cfg.company_id] = { error: (e as Error).message }
+        if (e instanceof Fail && e.code === 'bad-login') await tellOwner(cfg)
+      }
     }
     return out
   }
@@ -413,10 +509,26 @@ async function handle(req: Request) {
     }
     if (!next.login || !next.api_key) throw new Fail('missing')
     await new Odoo(next).connect() // throws bad-login / bad-url / need-db
-    const same = !!old && old.url === next.url && old.db === next.db && old.odoo_company_id === next.odoo_company_id
-    const { error } = await db().from('odoo_connections').upsert({ ...next, cursor: same ? old!.cursor : null, updated_at: new Date().toISOString() }, { onConflict: 'company_id' })
+    const samePlace = !!old && old.url === next.url && old.db === next.db
+    const same = samePlace && old!.odoo_company_id === next.odoo_company_id && old!.since === next.since
+    const { error } = await db().from('odoo_connections').upsert({ ...next, cursor: same ? old!.cursor : null, links: samePlace ? old!.links ?? {} : {}, updated_at: new Date().toISOString() }, { onConflict: 'company_id' })
     if (error) throw new Fail('save-failed', 500, error.message)
     return done(await syncSafe((await getCfg(companyId))!, !same))
+  }
+  if (action === 'link') {
+    const cfg = await need()
+    const id = Number(body.employeeId)
+    if (!Number.isInteger(id)) throw new Fail('missing')
+    const links = { ...(cfg.links ?? {}) }
+    if (body.userId === null) delete links[id]
+    else {
+      const user = String(body.userId ?? '')
+      if (user) for (const k of Object.keys(links)) if (links[k] === user) delete links[k] // one employee for each person
+      links[id] = user
+    }
+    const { error } = await db().from('odoo_connections').update({ links }).eq('company_id', companyId)
+    if (error) throw new Fail('save-failed', 500, error.message)
+    return done(await syncSafe({ ...cfg, links }, true))
   }
   if (action === 'resync') return done(await syncSafe(await need(), true))
   if (action === 'disconnect') {

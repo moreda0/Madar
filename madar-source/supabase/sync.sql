@@ -450,7 +450,13 @@ begin
           and (a.data ->> 'checkInAt')::timestamptz between sh.starts - interval '6 hours' and t));
       cur := nw - 'checkOutAt';
     else
-      if cur ->> 'method' = 'odoo' then perform private.no('forbidden'); end if;
+      if cur ->> 'method' = 'odoo' then
+        -- Odoo keeps the times. The person only picks the day's plan, once, while still at work
+        if who is distinct from me or cur ? 'checkOutAt' or jsonb_array_length(coalesce(cur -> 'plannedTaskIds', '[]')) > 0
+          or (cur ->> 'checkInAt')::timestamptz < now() - interval '18 hours' then perform private.no('forbidden'); end if;
+        perform private.only(cur, nw, '{plannedTaskIds}');
+        return nw;
+      end if;
       if who = me then
         if cur ? 'checkOutAt' then perform private.only(cur, nw, '{note}'); end if;
       elsif not leads then perform private.no('forbidden');

@@ -87,6 +87,8 @@ interface Actions {
   checkIn: (r: Omit<AttendanceRecord, 'id' | 'late'>) => AttendanceRecord
   /** at = a time typed in later, for a forgotten check-out */
   checkOut: (id: ID, note?: string, at?: string) => void
+  /** the day's plan on a check-in that came from Odoo: picked once */
+  setPlan: (id: ID, plannedTaskIds: ID[]) => void
   askLeave: (l: Pick<Leave, 'companyId' | 'from' | 'to' | 'type' | 'note'>, userId: ID) => void
   decideLeave: (id: ID, approve: boolean, deciderId: ID) => void
   removeLeave: (id: ID) => void
@@ -306,6 +308,7 @@ export const useStore = create<State>()(
             }),
           })),
 
+        setPlan: (id, plannedTaskIds) => set((s) => ({ attendance: s.attendance.map((a) => (a.id === id ? { ...a, plannedTaskIds } : a)) })),
         askLeave: (l, userId) => {
           const admin = !!l.companyId && roleIn(get().memberships, userId, l.companyId) === 'admin'
           const now = new Date().toISOString()

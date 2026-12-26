@@ -43,6 +43,8 @@ export function Today() {
 
   const todayTotal = groups.late.length + groups.today.length + groups.doneToday.length
   const myOpenShift = attendance.find((a) => a.userId === me.id && isOpenShift(a) && (filter === 'all' || a.companyId === filter))
+  const mineShown = companies.filter((c) => filter === 'all' || c.id === filter)
+  const odooOnly = mineShown.length > 0 && mineShown.every((c) => c.odooLinked)
   const leadCompanies = companies.filter((c) => memberships.some((m) => m.userId === me.id && m.companyId === c.id && m.role !== 'employee'))
   const shownLead = filter === 'all' ? leadCompanies : leadCompanies.filter((c) => c.id === filter)
 
@@ -67,7 +69,7 @@ export function Today() {
               {groups.late.length > 0 ? `${groups.late.length} منهم متأخرين، ابدأ بـ "${groups.late[0].title}"` : groups.today[0] ? `اللي جاي: ${groups.today[0].title}` : 'مفيش حاجة متأخرة'}
             </span>
             <span style={{ fontSize: 13, color: myOpenShift ? 'var(--green-2)' : 'var(--muted)' }}>
-              {myOpenShift ? `حاضر من ${fmtTime(myOpenShift.checkInAt)}` : <Link to="/attendance">لسه ما سجلتش حضور</Link>}
+              {myOpenShift ? `حاضر من ${fmtTime(myOpenShift.checkInAt)}` : <Link to="/attendance">{odooOnly ? 'حضورك لسه ما وصلش من أودو' : 'لسه ما سجلتش حضور'}</Link>}
             </span>
           </div>
         </div>
