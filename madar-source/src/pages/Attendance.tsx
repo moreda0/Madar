@@ -169,6 +169,7 @@ export function Attendance() {
                 </div>
               )}
               <div className="soft" style={{ fontSize: 13 }}>سجل حضورك وانصرافك على أودو، وهيظهروا هنا لوحدهم خلال 10 دقايق.</div>
+              {(odooIn?.location || odooOut?.locationOut) && <div className="muted" style={{ fontSize: 12 }}>أودو بيسجل مكانك وقت الحضور والانصراف بس، ومديرك يقدر يشوفه.</div>}
             </>
           ) : !open ? (
             <>
@@ -238,6 +239,7 @@ export function Attendance() {
       {role && role !== 'employee' && (
         <div className="card">
           <div className="card-head"><h3>{seesAll(role) ? 'الفريق' : 'فريقي'} النهارده · {company.short}</h3></div>
+          {linked && team.length > 0 && <div className="muted" style={{ fontSize: 12, marginBottom: 6 }}>علامة المكان بتفتح الخريطة على مكان التسجيل في أودو. لو الموظف قافل الـ GPS، المكان بيبقى تقريبي وممكن يبعد كيلومترات.</div>}
           {!team.length && <span className="muted" style={{ fontSize: 14 }}>لسه مفيش حد تابع ليك هنا.</span>}
           <div className="tbl-wrap">
             <table className="tbl">
@@ -255,8 +257,8 @@ export function Attendance() {
                     <tr key={m.userId}>
                       <td><span className="row" style={{ gap: 8 }}><Avatar user={users[m.userId]} size="sm" />{users[m.userId]?.name}</span></td>
                       <td style={{ color: st.c }}>{st.t}{r && r.insideFence === false ? ' · برة المقر' : ''}{r?.unverified && <span className="muted" title={UNVERIFIED[r.unverified].long}> · {UNVERIFIED[r.unverified].short}</span>}</td>
-                      <td className="num">{r ? fmtTime(r.checkInAt) : '—'}</td>
-                      <td className="num">{last?.checkOutAt ? fmtTime(last.checkOutAt) : '—'}</td>
+                      <td className="num">{r ? fmtTime(r.checkInAt) : '—'}<MapPin at={r?.location} label={`مكان حضور ${users[m.userId]?.name ?? ''} على الخريطة`} /></td>
+                      <td className="num">{last?.checkOutAt ? fmtTime(last.checkOutAt) : '—'}<MapPin at={last?.locationOut} label={`مكان انصراف ${users[m.userId]?.name ?? ''} على الخريطة`} /></td>
                       <td>{r ? METHOD_LABEL[r.method] : '—'}</td>
                       <td className="num">{r ? `${done}/${r.plannedTaskIds.length}` : '—'}</td>
                       <td>{missed && role !== 'viewer' && <button className="btn ghost sm" onClick={() => setFixing(missed)}>من غير انصراف يوم {fmtShortDate(missed.checkInAt)}</button>}</td>
@@ -319,6 +321,12 @@ export function Attendance() {
       )}
     </div>
   )
+}
+
+/** opens the place of a check-in or check-out on the map */
+function MapPin({ at, label }: { at?: { lat: number; lng: number }; label: string }) {
+  if (!at) return null
+  return <a href={`https://www.google.com/maps?q=${at.lat},${at.lng}`} target="_blank" rel="noopener noreferrer" title={label} aria-label={label} style={{ marginInlineStart: 6, verticalAlign: 'middle' }}><Icon name="pin" size={16} /></a>
 }
 
 const UNVERIFIED: Record<NonNullable<AttendanceRecord['unverified']>, { short: string; long: string }> = {

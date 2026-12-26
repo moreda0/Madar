@@ -114,6 +114,14 @@ describe('attendance from Odoo', () => {
     await call({ action: 'sync', companyId: 'c' })
     expect(saved('m1')).toEqual([])
   })
+  it('brings the place of the check-in and check-out, and never judges by it', async () => {
+    Object.assign(odoo['hr.attendance'][0], { in_latitude: 30.05, in_longitude: 31.23, out_latitude: 0, out_longitude: 0 })
+    records.get('c')!.data.geofence = { lat: 29, lng: 30, radius: 100 }
+    await call({ action: 'sync', companyId: 'c' })
+    const [a] = saved('m1')
+    expect([a.location, a.locationOut, a.insideFence]).toEqual([{ lat: 30.05, lng: 31.23 }, undefined, undefined])
+    expect(saved('m2')[0].location).toBeUndefined()
+  })
   it('offers the week in Odoo without applying it', async () => {
     const { lastResult: r } = await call({ action: 'sync', companyId: 'c' })
     expect(r.schedule).toEqual({ name: 'Week', from: '08:30', to: '16:30', days: [0, 1, 2, 3, 4], mixed: false, others: ['Mohammad Zidan'] })

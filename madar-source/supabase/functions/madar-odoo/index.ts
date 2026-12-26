@@ -170,6 +170,9 @@ const normName = (s?: string | false) =>
   String(s || '').toLowerCase().replace(/[ً-ْـ]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ').trim()
 const m2o = (v: unknown): [number, string] | null => (Array.isArray(v) && v.length ? [Number(v[0]), String(v[1] ?? '')] : null)
 
+/** Odoo keeps 0 for "no place" */
+const place = (lat: unknown, lng: unknown) => (Number(lat) || Number(lng) ? { lat: Number(lat), lng: Number(lng) } : undefined)
+
 /** 8.5 -> "08:30" */
 const clock = (h: number) => { const m = Math.min(Math.round(h * 60), 1439); return `${String(Math.floor(m / 60)).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}` }
 
@@ -296,7 +299,7 @@ async function sync(cfg: Cfg, full = false) {
 
   // ---- check-ins / outs
   const domain = !full && cfg.cursor ? [['write_date', '>=', cfg.cursor]] : [['check_in', '>=', sinceStr]]
-  const attFields = await odoo.fields('hr.attendance', ['employee_id', 'check_in', 'check_out', 'write_date', 'in_mode', 'state'])
+  const attFields = await odoo.fields('hr.attendance', ['employee_id', 'check_in', 'check_out', 'write_date', 'in_mode', 'state', 'in_latitude', 'in_longitude', 'out_latitude', 'out_longitude'])
   // the times people really came: not the one-second entries Odoo adds for an absent day (Absence Management), nor refused ones
   const real: unknown[] = [...(attFields.includes('in_mode') ? [['in_mode', '!=', 'technical']] : []), ...(attFields.includes('state') ? [['state', '!=', 'refused']] : [])]
   const atts = await odoo.searchReadAll('hr.attendance', [...domain, ...real], attFields, context, 'write_date asc, id asc')
@@ -326,6 +329,11 @@ async function sync(cfg: Cfg, full = false) {
     if (was) touched.add(`${was.userId} ${shiftOf(company, was.checkInAt, tz).day}`)
     const data: Rec = { ...(prev ?? {}), id, userId: user.id, companyId: cid, checkInAt, method: 'odoo', late: prev?.late ?? false, earlyLeave: prev?.earlyLeave ?? false, plannedTaskIds: prev?.plannedTaskIds ?? [], odooId: a.id }
     if (checkOutAt) data.checkOutAt = checkOutAt; else delete data.checkOutAt
+    // Odoo falls back to the network's rough place when GPS is refused, and doesn't say which one it kept.
+    // So the place is only shown: nobody is called outside the workplace because of it
+    const at = place(a.in_latitude, a.in_longitude), out = checkOutAt && place(a.out_latitude, a.out_longitude)
+    if (at) data.location = at; else delete data.location
+    if (out) data.locationOut = out; else delete data.locationOut
     current.set(id, data)
     touched.add(`${user.id} ${shiftOf(company, checkInAt, tz).day}`)
   }

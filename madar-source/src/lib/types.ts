@@ -135,7 +135,10 @@ export interface AttendanceRecord {
   checkInAt: string
   checkOutAt?: string
   method: CheckMethod
+  /** where the check-in happened. From Odoo it can be the network's rough place, with nothing to tell it from GPS */
   location?: { lat: number; lng: number; accuracy?: number }
+  /** where the check-out happened (Odoo only) */
+  locationOut?: { lat: number; lng: number }
   distanceM?: number
   insideFence?: boolean
   late: boolean
