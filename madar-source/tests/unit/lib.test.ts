@@ -16,6 +16,7 @@ import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
+import { toReview, whoIs, type SaidTask } from '../../src/lib/voice'
 import { buildReport, defaultReportMonth, reportMonths, reportTasks } from '../../src/lib/report'
 import { buildSeed } from '../../src/lib/seed'
 import { emptyData, useStore } from '../../src/lib/store'
@@ -505,5 +506,55 @@ describe('monthly Excel report', () => {
     expect(reportMonths(d, 'c', now)).toEqual(['2026-12', '2026-11'])
     expect(defaultReportMonth(['2027-01', '2026-12'], new Date(2027, 0, 3))).toBe('2026-12')
     expect(defaultReportMonth(['2026-12', '2026-11'], now)).toBe('2026-12')
+  })
+})
+
+describe('tasks said out loud', () => {
+  const u = (id: string, name: string): User => ({ id, name, initials: '' })
+  const users = [u('me', 'منار علي'), u('m1', 'منة الجنتيري'), u('m2', 'منه البرعي'), u('s', 'سارة أحمد'), u('a', 'أحمد سمير'), u('r', 'عبد الرحمن فؤاد'), u('k', 'كريم عادل')]
+  const co = (id: string): Company => ({ ...day, id, name: id })
+  const team = { me: 'me', users, units: [], companies: [co('c'), co('d')], memberships: [
+    { userId: 'me', companyId: 'c', role: 'admin' }, { userId: 'me', companyId: 'd', role: 'admin' },
+    ...['m1', 'm2', 's', 'a', 'r'].map((userId) => ({ userId, companyId: 'c', role: 'employee' as const })), { userId: 'k', companyId: 'd', role: 'employee' },
+  ] as Membership[] }
+  const task = (p: Partial<SaidTask>): SaidTask => ({ title: 'مهمة', description: '', who: null, assigneeId: null, companyId: null, dueAt: null, priority: 'medium', ...p })
+  const who = (name: string, said = name) => whoIs(name, said, users)
+
+  it('knows a name however it was written down', () => {
+    expect(who('سارة')).toBe('s')
+    expect(who('ساره')).toBe('s')
+    expect(who('سارة', 'ابعت لسارة العرض')).toBe('s')
+    expect(who('لسارة')).toBe('s')
+    expect(who('الأستاذ كريم')).toBe('k')
+    expect(who('عبدالرحمن')).toBe('r')
+    expect(who('كريمم')).toBe('k')
+  })
+  it('a first name wins over the same word in a family name', () => expect(who('أحمد')).toBe('a'))
+  it('two people it could be, or nobody known: left empty', () => {
+    expect(who('منة')).toBe('')
+    expect(who('منة البرعي')).toBe('m2')
+    expect(who('هشام')).toBe('')
+  })
+  it('a name that was never said is a guess', () => expect(whoIs('سارة', 'لازم نبعت العرض بكرة', users)).toBe(''))
+  it('names in English letters lean on the server, unless two share one', () => {
+    const en = [u('x', 'Karim Adel'), u('y', 'Mohamed Reda'), u('z', 'Mohammed Ali')]
+    expect(whoIs('كريم', 'كريم يراجع', en, 'x')).toBe('x')
+    expect(whoIs('محمد', 'محمد يراجع', en, 'y')).toBe('')
+  })
+  it('nobody named stays empty, whatever the server says', () => {
+    expect(toReview([task({ assigneeId: 's' })], 'سارة عندها شغل', team, 'c')[0].assigneeId).toBe('')
+    expect(toReview([task({ who: 'أنا' })], 'فكرني أراجع العقد', team, 'c')[0].assigneeId).toBe('me')
+  })
+  it('the company: the one said, else the usual one, else where the person is', () => {
+    const at = (p: Partial<SaidTask>) => { const [t] = toReview([task(p)], 'كريم سارة', team, 'c'); return [t.companyId, t.assigneeId] }
+    expect(at({ who: 'سارة' })).toEqual(['c', 's'])
+    expect(at({ who: 'كريم' })).toEqual(['d', 'k'])
+    expect(at({ who: 'سارة', companyId: 'd' })).toEqual(['d', ''])
+    expect(at({ companyId: 'nope' })).toEqual(['c', ''])
+  })
+  it('drops what makes no sense', () => {
+    const list = toReview([task({ title: ' ' }), task({ dueAt: 'بكرة', priority: 'x' })], '', team, 'c')
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({ dueAt: undefined, priority: 'medium' })
   })
 })

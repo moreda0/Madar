@@ -512,6 +512,8 @@ interface UI {
   newTask: null | { companyId?: ID; dueAt?: string; status?: Task['status']; title?: string; priority?: Task['priority']; assigneeId?: ID; templateId?: ID }
   /** the templates window. draft = opened to save this one */
   templates: null | { companyId?: ID; draft?: TaskTemplate }
+  /** the window for saying several tasks at once */
+  voice: boolean
   toasts: Toast[]
   /** word = has to be typed first, for things that remove a lot */
   confirmReq: null | { message: string; word?: string; resolve: (ok: boolean) => void }
@@ -520,6 +522,7 @@ interface UI {
   openNewTask: (preset?: UI['newTask']) => void
   closeNewTask: () => void
   openTemplates: (at: UI['templates']) => void
+  openVoice: (on: boolean) => void
   toast: (t: Omit<Toast, 'id'>) => void
   dismissToast: (id: string) => void
   ask: (message: string, word?: string) => Promise<boolean>
@@ -530,6 +533,7 @@ export const useUI = create<UI>()((set) => ({
   openTaskId: null,
   newTask: null,
   templates: null,
+  voice: false,
   toasts: [],
   confirmReq: null,
   setCompanyFilter: (c) => set({ companyFilter: c }),
@@ -537,6 +541,7 @@ export const useUI = create<UI>()((set) => ({
   openNewTask: (preset) => set({ newTask: preset ?? {} }),
   closeNewTask: () => set({ newTask: null }),
   openTemplates: (at) => set({ templates: at }),
+  openVoice: (on) => set({ voice: on }),
   toast: (t) => {
     const id = uid('toast_')
     set((s) => ({ toasts: [...s.toasts, { ...t, id }].slice(-4) }))
