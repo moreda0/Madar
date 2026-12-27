@@ -8,6 +8,7 @@ import { Icon } from './Icon'
 import { TaskDrawer } from './TaskDrawer'
 import { MyProfile } from './MyProfile'
 import { NewTaskModal } from './TaskForm'
+import { TemplatesModal } from './Templates'
 import { useReminderEngine } from '../lib/reminders'
 import { enablePush } from '../lib/push'
 import { useStorageProblem } from '../lib/storage'
@@ -194,6 +195,7 @@ export function Layout() {
 
       <TaskDrawer key={openTaskId ?? 'none'} />
       <NewTaskModal />
+      <TemplatesModal />
       <ConfirmDialog />
       <Toasts />
     </div>

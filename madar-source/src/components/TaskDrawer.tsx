@@ -7,6 +7,7 @@ import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { canChangeStep, canTickStep } from '../lib/steps'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
+import { toTemplate } from '../lib/templates'
 import { taskMessage, waLink, waNumber } from '../lib/whatsapp'
 
 export function TaskDrawer() {
@@ -209,6 +210,12 @@ export function TaskDrawer() {
             <button className="btn primary" disabled={!comment.trim()}>ابعت</button>
           </form>}
         </section>
+
+        {role === 'admin' && company && task.subtasks.length > 0 && (
+          <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => { close(); useUI.getState().openTemplates({ companyId: company.id, draft: toTemplate(task, company) }) }}>
+            <Icon name="review" size={18} />{' احفظ خطواتها كقالب'}
+          </button>
+        )}
 
         {canDelete && (
           <button

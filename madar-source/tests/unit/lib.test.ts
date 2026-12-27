@@ -11,6 +11,7 @@ import { nagList, nagText } from '../../src/lib/nag'
 import { dailyText, dayEnded } from '../../src/lib/daily'
 import { did } from '../../src/lib/words'
 import { canTickStep } from '../../src/lib/steps'
+import { cleanTemplate, dueIn, fromTemplate, moveSteps, STARTERS, templatesOf, toTemplate, workDaysBetween } from '../../src/lib/templates'
 import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
@@ -396,5 +397,55 @@ describe('the end-of-day summary', () => {
   it('the server has the same rules', () => {
     const part = (f: string) => /\/\/ --- daily:start\n[^]*\/\/ --- daily:end\n/.exec(readFileSync(new URL(f, import.meta.url), 'utf8'))![0]
     expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/daily.ts'))
+  })
+})
+
+describe('task templates', () => {
+  const c = { id: 'c', name: 'c', short: 'c', color: '', workStart: '09:00', workEnd: '17:00', graceMinutes: 0, strictGeofence: false } // Sunday to Thursday, Cairo
+  const wed = new Date('2026-12-30T08:00:00Z') // Wednesday, 10:00 in Cairo
+  const tpl = { id: 'x', title: 'T', description: 'd', priority: 'high' as const, days: 3, steps: [{ id: '1', title: 'one', days: 0 }, { id: '2', title: 'two', days: 2, assigneeId: 'b' }, { id: '3', title: 'three' }] }
+  it('counts working days, to the end of the day', () => {
+    expect([0, 1, 2, 5].map((n) => dueIn(c, n, wed))).toEqual(['2026-12-30T15:00:00.000Z', '2026-12-31T15:00:00.000Z', '2027-01-03T15:00:00.000Z', '2027-01-06T15:00:00.000Z'])
+    expect(dueIn(c, 0, new Date('2026-12-31T16:00:00Z'))).toBe('2027-01-03T15:00:00.000Z') // Thursday evening
+    expect(dueIn({ ...c, workDays: [6] }, 1, wed)).toBe('2027-01-02T15:00:00.000Z')
+    for (const n of [0, 1, 4, 9]) expect(workDaysBetween(c, wed.toISOString(), dueIn(c, n, wed))).toBe(n)
+  })
+  it('fills the task, and drops an owner this person cannot give work to', () => {
+    const { fields } = fromTemplate(tpl, c, ['b'], undefined, wed)
+    expect(fields.dueAt).toBe(dueIn(c, 3, wed))
+    expect(fields.subtasks.map((x) => [x.title, x.dueAt, x.assigneeId])).toEqual([['one', dueIn(c, 0, wed), undefined], ['two', dueIn(c, 2, wed), 'b'], ['three', undefined, undefined]])
+    expect(fromTemplate(tpl, c, [], undefined, wed).fields.subtasks.some((x) => x.assigneeId)).toBe(false)
+  })
+  it('steps follow the deadline, never past it, and hand-set ones stay', () => {
+    const { fields, plan } = fromTemplate(tpl, c, [], undefined, wed)
+    const day = (n: number) => new Date(Date.parse(fields.dueAt!) + n * 864e5).toISOString()
+    const later = moveSteps(plan, fields.subtasks, fields.dueAt, day(7))
+    expect(Date.parse(later[1].dueAt!) - Date.parse(fields.subtasks[1].dueAt!)).toBe(7 * 864e5)
+    const early = moveSteps(plan, later, day(7), day(-4))
+    expect(early.map((x) => x.dueAt)).toEqual([fields.subtasks[0].dueAt, day(-4), undefined])
+    expect(moveSteps(plan, moveSteps(plan, early, day(-4), undefined), undefined, fields.dueAt)).toEqual(fields.subtasks)
+    const mine = fields.subtasks.map((x, i) => (i ? x : { ...x, dueAt: day(-1) }))
+    expect(moveSteps(plan, mine, fields.dueAt, day(7))[0].dueAt).toBe(day(-1))
+    expect(fromTemplate(tpl, c, [], day(-4), wed).fields.subtasks[1].dueAt).toBe(day(-4))
+  })
+  it('a company starts with the ready ones, and keeps its own list after the first change', () => {
+    useStore.setState({ ...emptyData(), companies: [c] })
+    const list = () => templatesOf(useStore.getState().companies[0])
+    expect(list()).toBe(STARTERS)
+    useStore.getState().removeTemplate('c', STARTERS[0].id)
+    useStore.getState().saveTemplate('c', tpl)
+    useStore.getState().saveTemplate('c', { ...tpl, title: 'T2' })
+    expect(list().map((x) => x.title)).toEqual([...STARTERS.slice(1).map((x) => x.title), 'T2'])
+    for (const x of list()) useStore.getState().removeTemplate('c', x.id)
+    expect(list()).toEqual([])
+  })
+  it('a task becomes a template, and a template never has a step after its end', () => {
+    const { fields } = fromTemplate(tpl, c, ['b'], undefined, wed)
+    const back = toTemplate({ ...fields, id: 't', companyId: 'c', status: 'done', creatorId: 'a', remindBefore: 0, comments: [], createdAt: wed.toISOString() }, c)
+    expect([back.days, back.steps.map((x) => [x.title, x.days, x.assigneeId])]).toEqual([3, [['one', 0, undefined], ['two', 2, 'b'], ['three', undefined, undefined]]])
+    const clean = cleanTemplate({ ...tpl, days: 1, steps: [...tpl.steps, { id: '4', title: ' ' }] })
+    expect([clean.days, clean.steps.length]).toEqual([2, 3])
+    expect(cleanTemplate({ ...tpl, days: undefined }).days).toBe(2) // steps with dates need an end after them
+    for (const x of STARTERS) expect(cleanTemplate(x)).toEqual(x)
   })
 })

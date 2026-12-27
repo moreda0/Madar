@@ -16,6 +16,7 @@ import type {
   Role,
   OrgUnit,
   Task,
+  TaskTemplate,
   User,
 } from './types'
 import { isPeerWork, leadsOf, roleIn, stepOwners } from './access'
@@ -24,6 +25,7 @@ import { buildSeed } from './seed'
 import { settleSteps } from './steps'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
 import { kvDel, kvGet, saver } from './storage'
+import { templatesOf } from './templates'
 import { fmtDay, fmtShortDate, randomSecret, uid, STATUS_LABEL } from './utils'
 import { did } from './words'
 
@@ -65,6 +67,9 @@ interface Actions {
   updateCompany: (id: ID, patch: Partial<Company>) => void
   removeCompany: (id: ID) => void
   rotateQr: (id: ID) => void
+  /** adds the template, or replaces the one with the same id */
+  saveTemplate: (companyId: ID, t: TaskTemplate) => void
+  removeTemplate: (companyId: ID, id: ID) => void
 
   addUnit: (u: Omit<OrgUnit, 'id'>) => ID
   updateUnit: (id: ID, patch: Partial<OrgUnit>) => void
@@ -204,6 +209,11 @@ export const useStore = create<State>()(
             leaves: s.leaves.filter((l) => l.companyId !== id),
           })),
         rotateQr: (id) => get().updateCompany(id, { qrSecret: randomSecret() }),
+        saveTemplate: (companyId, t) => {
+          const list = templatesOf(get().companies.find((c) => c.id === companyId))
+          get().updateCompany(companyId, { taskTemplates: list.some((x) => x.id === t.id) ? list.map((x) => (x.id === t.id ? t : x)) : [...list, t] })
+        },
+        removeTemplate: (companyId, id) => get().updateCompany(companyId, { taskTemplates: templatesOf(get().companies.find((c) => c.id === companyId)).filter((x) => x.id !== id) }),
 
         addUnit: (u) => {
           const id = uid('o_')
@@ -499,7 +509,9 @@ export interface Toast {
 interface UI {
   companyFilter: ID | 'all'
   openTaskId: ID | null
-  newTask: null | { companyId?: ID; dueAt?: string; status?: Task['status']; title?: string; priority?: Task['priority']; assigneeId?: ID }
+  newTask: null | { companyId?: ID; dueAt?: string; status?: Task['status']; title?: string; priority?: Task['priority']; assigneeId?: ID; templateId?: ID }
+  /** the templates window. draft = opened to save this one */
+  templates: null | { companyId?: ID; draft?: TaskTemplate }
   toasts: Toast[]
   /** word = has to be typed first, for things that remove a lot */
   confirmReq: null | { message: string; word?: string; resolve: (ok: boolean) => void }
@@ -507,6 +519,7 @@ interface UI {
   openTask: (id: ID | null) => void
   openNewTask: (preset?: UI['newTask']) => void
   closeNewTask: () => void
+  openTemplates: (at: UI['templates']) => void
   toast: (t: Omit<Toast, 'id'>) => void
   dismissToast: (id: string) => void
   ask: (message: string, word?: string) => Promise<boolean>
@@ -516,12 +529,14 @@ export const useUI = create<UI>()((set) => ({
   companyFilter: 'all',
   openTaskId: null,
   newTask: null,
+  templates: null,
   toasts: [],
   confirmReq: null,
   setCompanyFilter: (c) => set({ companyFilter: c }),
   openTask: (id) => set({ openTaskId: id }),
   openNewTask: (preset) => set({ newTask: preset ?? {} }),
   closeNewTask: () => set({ newTask: null }),
+  openTemplates: (at) => set({ templates: at }),
   toast: (t) => {
     const id = uid('toast_')
     set((s) => ({ toasts: [...s.toasts, { ...t, id }].slice(-4) }))

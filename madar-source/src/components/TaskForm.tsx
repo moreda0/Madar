@@ -7,6 +7,7 @@ import { Overlay } from './ui'
 import { Icon } from './Icon'
 import { canChangeStep } from '../lib/steps'
 import { waNumber } from '../lib/whatsapp'
+import { fromTemplate, moveSteps, templatesOf, type StepPlan } from '../lib/templates'
 
 /** the choice in "المسؤول" that opens the list of people */
 const GROUP = '*'
@@ -54,6 +55,7 @@ export function NewTaskModal() {
         submitLabel="ضيف المهمة"
         onCancel={close}
         allowGroup
+        templates={{ start: preset.templateId, dueAt: preset.dueAt }}
         onSubmit={(t, group) => {
           if (group) {
             addTaskFor(t, group, me)
@@ -76,9 +78,9 @@ export function NewTaskModal() {
 
 type Draft = Omit<Task, 'id' | 'createdAt' | 'comments'>
 
-/** allowGroup: a new task can go to several people. Then onSubmit gets their ids, two or more */
-export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup }: { initial: Draft | Task; allowGroup?: boolean; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
-  const [t, setT] = useState<Draft>(initial)
+/** allowGroup: a new task can go to several people. Then onSubmit gets their ids, two or more.
+ *  templates: a new task can start from one. start = already picked, dueAt = a deadline to keep */
+export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup, templates }: { initial: Draft | Task; allowGroup?: boolean; templates?: { start?: ID; dueAt?: string }; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
   const [newSub, setNewSub] = useState('')
   const [group, setGroup] = useState<ID[] | null>(null)
   const me = useStore((s) => s.currentUserId)!
@@ -86,6 +88,25 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
   const units = useStore((s) => s.units)
   const memberships = useStore((s) => s.memberships)
   const companies = useMyCompanies()
+  /** the form after picking a template, or none ('') : the last one's steps go, steps typed by hand stay */
+  const withTemplate = (x: Draft, id: string, old: StepPlan | null, oldIds: ID[]): { t: Draft; plan: StepPlan | null; ids: ID[] } => {
+    const company = companies.find((c) => c.id === x.companyId)
+    const tpl = templatesOf(company).find((y) => y.id === id)
+    const typed = x.subtasks.filter((s) => !oldIds.includes(s.id))
+    if (!company || !tpl) return { t: old ? { ...x, title: initial.title, description: initial.description, priority: initial.priority, dueAt: initial.dueAt, subtasks: typed } : x, plan: null, ids: [] }
+    const can = assignableUsers({ users, units, memberships }, me, company.id).map((u) => u.id)
+    const { fields, plan } = fromTemplate(tpl, company, can, templates?.dueAt)
+    return { t: { ...x, dueAt: initial.dueAt, ...fields, subtasks: [...fields.subtasks, ...typed] }, plan, ids: fields.subtasks.map((s) => s.id) }
+  }
+  const [first] = useState(() => withTemplate(initial, templates?.start ?? '', null, []))
+  const [t, setT] = useState<Draft>(first.t)
+  const [plan, setPlan] = useState(first.plan)
+  const [planIds, setPlanIds] = useState(first.ids)
+  const pickTemplate = (id: string) => {
+    const next = withTemplate(t, id, plan, planIds)
+    setT(next.t); setPlan(next.plan); setPlanIds(next.ids)
+  }
+  const ready = templates ? templatesOf(companies.find((c) => c.id === t.companyId)) : []
   const people = useMemo(() => {
     const list = assignableUsers({ users, units, memberships }, me, t.companyId)
     const current = users.find((u) => u.id === t.assigneeId)
@@ -105,7 +126,9 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
         e.preventDefault()
         if (!t.title.trim() || group?.length === 0) return
         const extra = newSub.trim() ? [{ id: uid('s_'), title: newSub.trim(), done: false }] : []
-        const out = { ...t, title: t.title.trim(), subtasks: [...t.subtasks, ...extra] }
+        // a template can name the very person who got the task: then it's simply theirs
+        const steps = templates && !group ? t.subtasks.map((s) => (s.assigneeId && s.assigneeId === t.assigneeId ? { ...s, assigneeId: undefined } : s)) : t.subtasks
+        const out = { ...t, title: t.title.trim(), subtasks: [...steps, ...extra] }
         if (group && group.length > 1) onSubmit(out, group)
         else onSubmit(group ? { ...out, assigneeId: group[0] } : out)
       }}
@@ -115,6 +138,16 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
         <span className="spacer" />
         <button type="button" className="btn ghost icon" onClick={onCancel} aria-label="إغلاق"><Icon name="close" /></button>
       </div>
+      {ready.length > 0 && (
+        <label className="field">
+          <span>ابدأ من قالب جاهز (اختياري)</span>
+          <select className="select" value={plan?.id ?? ''} onChange={(e) => pickTemplate(e.target.value)}>
+            <option value="">من غير قالب</option>
+            {ready.map((x) => <option key={x.id} value={x.id}>{x.title}</option>)}
+          </select>
+          {plan && <small className="soft">الخطوات ومواعيدها اتكتبت تحت، وتقدر تعدّل فيها. لو أخّرت ميعاد المهمة، مواعيد الخطوات هتتأخر معاه</small>}
+        </label>
+      )}
       <label className="field">
         <span>المهمة</span>
         <input className="input" autoFocus value={t.title} onChange={(e) => set('title', e.target.value)} placeholder="مثلاً: مراجعة عقد المورد" required />
@@ -122,7 +155,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       <div className="grid grid-2" style={{ gap: 12 }}>
         <label className="field">
           <span>الشركة</span>
-          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me, subtasks: x.subtasks.map((s) => ({ ...s, assigneeId: undefined })) })); setGroup((g) => g && []) }}>
+          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me, subtasks: x.subtasks.map((s) => ({ ...s, assigneeId: undefined })) })); setGroup((g) => g && []); setPlan(null); setPlanIds([]) }}>
             {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
@@ -160,12 +193,12 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
                 </label>
               ))}
             </div>
-            <small className="soft">كل واحد هتنزله نسخته من المهمة بنفس الميعاد والخطوات، ويخلّصها لوحده{peers ? '. واللي مش في فريقك هتوصله كطلب منك، ومش بتتحسب في درجة أدائه' : ''}</small>
+            <small className="soft">كل واحد هتنزله نسخته من المهمة بنفس الميعاد والخطوات، ويخلّصها لوحده{t.subtasks.some((s) => s.assigneeId) ? '، وكل الخطوات بتبقى عليه هو' : ''}{peers ? '. واللي مش في فريقك هتوصله كطلب منك، ومش بتتحسب في درجة أدائه' : ''}</small>
           </div>
         )}
         <label className="field">
           <span>الميعاد</span>
-          <input className="input" type="datetime-local" value={toLocalInput(t.dueAt)} onChange={(e) => set('dueAt', fromLocalInput(e.target.value))} />
+          <input className="input" type="datetime-local" value={toLocalInput(t.dueAt)} onChange={(e) => { const dueAt = fromLocalInput(e.target.value); setT((x) => ({ ...x, dueAt, subtasks: plan ? moveSteps(plan, x.subtasks, x.dueAt, dueAt) : x.subtasks })) }} />
         </label>
         <label className="field">
           <span>تذكير قبل الميعاد</span>
