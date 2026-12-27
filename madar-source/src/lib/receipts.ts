@@ -7,7 +7,7 @@ import type { ID, Membership, OrgUnit, Post, Receipt, Task } from './types'
  */
 
 /** Tasks made before this were never watched, so nothing is said about who hasn't opened them */
-export const SEEN_SINCE = '2026-12-27T14:00:00Z'
+export const SEEN_SINCE = '2026-12-27T14:54:00Z'
 
 const indexes = new WeakMap<Receipt[], Map<ID, Receipt>>()
 /** the receipt of one person for one task or announcement */

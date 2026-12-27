@@ -10,6 +10,7 @@
 - مهمة واحدة لمجموعة موظفين أو قسم كامل: كل واحد بتنزله نسخته. وكل خطوة ممكن يبقى ليها مسؤول وميعاد (`src/lib/steps.ts` و`private.guard_steps`)، والمهمة اللي اتأخرت بتاخد نسبة خطواتها اللي خلصت في ميعادها
 - قوالب مهام: خطوات جاهزة للشغل اللي بيتكرر، بمسؤول وميعاد لكل خطوة (`src/lib/templates.ts`). محفوظة على سجل الشركة نفسه (`taskTemplates`)، فالكل يستخدمها والمدير العام بس يعدّلها
 - «اتشافت»: اللي طلب المهمة ومديرين الموظف بيشوفوا فتحها إمتى، والموظف مكتوبله كده جوه المهمة. والإعلانات: المدير العام بس يبعتها لناس من شركته، وتفضل فوق كل صفحة لحد ما كل واحد يدوس «قريت» (`src/lib/receipts.ts`). الاتنين محتاجين `sync.sql` يتشغّل قبل الموقع الجديد، و`SEEN_SINCE` يتكتب فيها وقت النشر.
+- كذا مهمة بالكلام مرة واحدة: مدار بيقسمهم بمواعيدهم والمسؤول عن كل واحدة، والشخص بيراجعهم قبل الحفظ (`src/components/VoiceTasks.tsx`)
 - نقل موظف من شركة لشركة، أو إضافته في الاتنين، من خانة «الشركة» جنب اسمه في الفريق (لصاحب مدار بس)
 - مهام: قائمة، كانبان بالسحب، تقويم شهري، مهام فرعية، تعليقات، أولوية، ميعاد وتذكير
 - تنبيهات داخل التطبيق + إشعارات الجهاز: تكليف، تعليق، تغيير حالة، تذكير قبل الميعاد، تأخير، وتذكير كل 10 دقايق بالمهام المفتوحة في مواعيد الشغل، وملخص آخر يوم الشغل لصاحب مدار (`src/lib/daily.ts`)
@@ -54,6 +55,8 @@ Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`, 
 
 ## Meetings → minutes + tasks
 `src/pages/Meetings.tsx` records a meeting (five-minute files, `src/lib/audio.ts`), takes an uploaded recording, or pasted text. The browser's speech-to-text is not used, because it sends the talk to the browser's maker. Recordings go piece by piece to `supabase/functions/madar-meetings` (JWT verification off), which uses Cloudflare Workers AI for both the speech and the minutes; the person reviews the minutes and tasks, and they're saved with `meetingId`. The full text is saved only when the person ticks it.
+
+Saying several tasks at once (`src/components/VoiceTasks.tsx`) uses the same function with `only=tasks`: the recording is written down, split into tasks, and reviewed before anything is saved. Neither the recording nor the words are kept. `src/lib/voice.ts` decides who each name is, and leaves the person empty when no name was said or it could be two people. Deploy the function before the site.
 
 The same function has an inbox for outside senders such as a WhatsApp assistant (Instinct):
 ```

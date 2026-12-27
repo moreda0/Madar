@@ -6,6 +6,7 @@ import { merge3, same } from './merge'
 import { kvDel, kvGet, kvSet, saver } from './storage'
 import { emptyData, useStore, useUI, type Data, type State } from './store'
 import type { User } from './types'
+import type { SaidTask } from './voice'
 import { initialsOf, uid } from './utils'
 
 /**
@@ -840,7 +841,7 @@ export interface MeetingDraft {
   tasks: { title: string; description: string; assigneeId: string | null; dueAt: string | null; priority: string }[]
 }
 
-class MeetingError extends Error {
+export class MeetingError extends Error {
   code: string
   constructor(code: string, message: string) { super(message); this.code = code }
 }
@@ -849,7 +850,7 @@ async function callMeetings(body: FormData | object) {
   const c = getClient()
   const st = useSync.getState()
   if (!c || !st.email || isBlocked(st.role)) throw new Error('لازم المزامنة أونلاين تكون شغالة ومتسجل دخول.')
-  if (!navigator.onLine) throw new Error('مفيش نت دلوقتي. الاجتماع متسجل عندك، جرب تاني لما النت يرجع.')
+  if (!navigator.onLine) throw new MeetingError('offline', 'مفيش نت دلوقتي. الاجتماع متسجل عندك، جرب تاني لما النت يرجع.')
   const { data, error } = await c.functions.invoke('madar-meetings', { body })
   if (error) {
     const res = (error as { context?: Response }).context
@@ -886,19 +887,25 @@ export async function transcribeMeeting(parts: File[], context: unknown, onStep?
       try { out.push(await hear(part, 'all', () => part)); continue } catch (e) { if (!(e instanceof MeetingError && e.code === 'bad-audio')) throw e }
     }
     let pieces: (() => Blob)[]
-    try { pieces = await toPieces(part) } catch { throw new Error((MEETING_ERRORS['bad-audio'])) }
+    try { pieces = await toPieces(part) } catch { throw new MeetingError('bad-audio', MEETING_ERRORS['bad-audio']) }
     for (const [i, piece] of pieces.entries()) {
       onStep?.(n + i / pieces.length, parts.length)
       out.push(await hear(part, String(i), piece))
     }
   }
   const text = out.map((x) => x.trim()).filter(Boolean).join('\n')
-  if (!text) throw new Error((MEETING_ERRORS['empty-audio']))
+  if (!text) throw new MeetingError('empty-audio', MEETING_ERRORS['empty-audio'])
   return text
 }
 
 /** Text -> minutes + proposed tasks. Throws an Arabic message the page can show. */
 export const processMeeting = async (transcript: string, context: unknown): Promise<MeetingDraft> => await callMeetings({ transcript, context }) as MeetingDraft
+
+/** What someone said -> the tasks in it, for review (components/VoiceTasks.tsx). Same function, another question */
+export const tasksFromSpeech = async (transcript: string, context: unknown): Promise<SaidTask[]> => {
+  const d = await callMeetings({ transcript, context, only: 'tasks' }) as { tasks?: SaidTask[] }
+  return Array.isArray(d?.tasks) ? d.tasks : []
+}
 
 const MEETING_ERRORS: Record<string, string> = {
   missing: 'خدمة الاجتماعات لسه مش متركبة على السيرفر.',

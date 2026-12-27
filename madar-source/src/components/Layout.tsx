@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { useMe, useMyCompanies } from '../lib/access'
@@ -15,6 +15,8 @@ import { enablePush } from '../lib/push'
 import { useStorageProblem } from '../lib/storage'
 import { useIsOwner, useSync } from '../lib/sync'
 import { roleLabel } from '../lib/utils'
+
+const VoiceTasks = lazy(() => import('./VoiceTasks'))
 
 const NAV = [
   { to: '/', label: 'اليوم', icon: 'today', end: true },
@@ -53,6 +55,7 @@ export function Layout() {
   const unread = useUnreadCount()
   const openNewTask = useUI((s) => s.openNewTask)
   const openTaskId = useUI((s) => s.openTaskId)
+  const voice = useUI((s) => s.voice)
   const loc = useLocation()
   const nav = useNavigate()
   // #/tasks?t=<id> (the link inside WhatsApp messages) opens that task
@@ -201,6 +204,7 @@ export function Layout() {
       <TaskDrawer key={openTaskId ?? 'none'} />
       <NewTaskModal />
       <TemplatesModal />
+      {voice && <Suspense fallback={null}><VoiceTasks onClose={() => useUI.getState().openVoice(false)} /></Suspense>}
       <ConfirmDialog />
       <Toasts />
     </div>
