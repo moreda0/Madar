@@ -208,6 +208,10 @@ h3 { font-size: 16px; }
 .select option { background: var(--bg-2); }
 input[type='datetime-local'], input[type='time'] { color-scheme: light; }
 
+.step { border: 1px solid var(--line); border-radius: 14px; padding: 6px 12px 12px; }
+.step-who { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 8px; }
+.step-who label { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.step-who label > span { font-size: 12px; color: var(--soft); }
 .group-pick { grid-column: 1 / -1; }
 .group-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 12px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px; }
 .group-people label { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }

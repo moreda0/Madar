@@ -5,6 +5,7 @@ import type { ID, Priority, Task, TaskStatus } from '../lib/types'
 import { fromLocalInput, peopleCount, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, toLocalInput, uid, UNIT_LABEL } from '../lib/utils'
 import { Overlay } from './ui'
 import { Icon } from './Icon'
+import { canChangeStep } from '../lib/steps'
 import { waNumber } from '../lib/whatsapp'
 
 /** the choice in "المسؤول" that opens the list of people */
@@ -76,7 +77,7 @@ export function NewTaskModal() {
 type Draft = Omit<Task, 'id' | 'createdAt' | 'comments'>
 
 /** allowGroup: a new task can go to several people. Then onSubmit gets their ids, two or more */
-export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup }: { initial: Draft; allowGroup?: boolean; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
+export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup }: { initial: Draft | Task; allowGroup?: boolean; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
   const [t, setT] = useState<Draft>(initial)
   const [newSub, setNewSub] = useState('')
   const [group, setGroup] = useState<ID[] | null>(null)
@@ -92,6 +93,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
   }, [users, units, memberships, me, t.companyId, t.assigneeId])
   const groups = useMemo(() => (group ? taskGroups({ users, units, memberships }, me, t.companyId) : []), [group, users, units, memberships, me, t.companyId])
   const peers = (group ?? []).some((id) => isPeerWork({ units, memberships }, me, { ...t, assigneeId: id }))
+  const stepPeople = (current?: ID) => users.filter((u) => u.id === current || (u.id !== t.assigneeId && people.includes(u)))
   const companyUnits = units.filter((u) => u.companyId === t.companyId)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setT((x) => ({ ...x, [k]: v }))
 
@@ -120,7 +122,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       <div className="grid grid-2" style={{ gap: 12 }}>
         <label className="field">
           <span>الشركة</span>
-          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me })); setGroup((g) => g && []) }}>
+          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me, subtasks: x.subtasks.map((s) => ({ ...s, assigneeId: undefined })) })); setGroup((g) => g && []) }}>
             {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
@@ -200,13 +202,35 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       </label>
       <div className="field">
         <span className="soft" style={{ fontSize: 13 }}>مهام فرعية</span>
-        {t.subtasks.map((s) => (
-          <div key={s.id} className="row">
-            <Icon name="check" size={16} className="muted" />
-            <span style={{ flex: 1 }}>{s.title}</span>
-            <button type="button" className="btn ghost icon sm" aria-label="شيل" onClick={() => set('subtasks', t.subtasks.filter((x) => x.id !== s.id))}><Icon name="close" size={16} /></button>
-          </div>
-        ))}
+        {t.subtasks.map((s) => {
+          const old = 'id' in initial ? initial.subtasks.find((x) => x.id === s.id) : undefined
+          const free = !old || canChangeStep({ units, memberships }, me, initial as Task, old, true)
+          const patch = (p: Partial<typeof s>) => set('subtasks', t.subtasks.map((x) => (x.id === s.id ? { ...x, ...p } : x)))
+          return (
+            <div key={s.id} className="step">
+              <div className="row">
+                <Icon name="check" size={16} className="muted" />
+                <span style={{ flex: 1 }}>{s.title}</span>
+                {free && <button type="button" className="btn ghost icon sm" aria-label="شيل" onClick={() => set('subtasks', t.subtasks.filter((x) => x.id !== s.id))}><Icon name="close" size={16} /></button>}
+              </div>
+              <div className="step-who">
+                {!group && (
+                  <label>
+                    <span>مسؤول الخطوة</span>
+                    <select className="select" disabled={!free} value={s.assigneeId ?? ''} onChange={(e) => patch({ assigneeId: e.target.value || undefined })}>
+                      <option value="">صاحب المهمة</option>
+                      {stepPeople(s.assigneeId).map((u) => <option key={u.id} value={u.id}>{u.id === me ? `أنا (${u.name})` : u.name}</option>)}
+                    </select>
+                  </label>
+                )}
+                <label>
+                  <span>ميعاد الخطوة (اختياري)</span>
+                  <input className="input" type="datetime-local" disabled={!free} max={free && t.dueAt ? toLocalInput(t.dueAt) : undefined} value={toLocalInput(s.dueAt)} onChange={(e) => patch({ dueAt: fromLocalInput(e.target.value) })} />
+                </label>
+              </div>
+            </div>
+          )
+        })}
         <div className="row">
           <input
             className="input"

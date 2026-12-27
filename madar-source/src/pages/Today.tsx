@@ -3,8 +3,9 @@ import { Link } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { isOpenShift } from '../lib/shift'
 import { useMe, useMyCompanies, useVisibleTasks, watchedBy } from '../lib/access'
-import { endOfDay, fmtDay, fmtTime, greeting, hexA, isToday, PRIORITY_WEIGHT, startOfDay } from '../lib/utils'
+import { endOfDay, fmtDay, fmtTime, dueLabel, greeting, hexA, isToday, PRIORITY_WEIGHT, startOfDay } from '../lib/utils'
 import type { Task } from '../lib/types'
+import { myOpenSteps } from '../lib/steps'
 import { TaskRow } from '../components/TaskRow'
 import { Empty, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -26,6 +27,7 @@ export function Today() {
   const openNewTask = useUI((s) => s.openNewTask)
 
   const mine = tasks.filter((t) => t.assigneeId === me.id)
+  const steps = tasks.flatMap((t) => myOpenSteps(t, me.id).map((x) => ({ t, x })))
   const now = new Date()
   const groups = useMemo(() => {
     const sod = startOfDay().getTime()
@@ -61,7 +63,7 @@ export function Today() {
           <Ring value={groups.doneToday.length} total={todayTotal} label={`خلصت ${groups.doneToday.length} من ${todayTotal}`} />
           <div className="stack" style={{ gap: 6 }}>
             <span style={{ fontFamily: 'var(--display)', fontSize: 18, fontWeight: 600 }}>
-              {todayTotal - groups.doneToday.length === 0 ? 'يومك خالص، برافو!' : `فاضلك ${todayTotal - groups.doneToday.length} مهام النهارده`}
+              {todayTotal - groups.doneToday.length === 0 ? (steps.length ? 'فاضل عليك خطوات في مهام زمايلك' : 'يومك خالص، برافو!') : `فاضلك ${todayTotal - groups.doneToday.length} مهام النهارده`}
             </span>
             <span className="soft" style={{ fontSize: 14 }}>
               {groups.late.length > 0 ? `${groups.late.length} منهم متأخرين، ابدأ بـ "${groups.late[0].title}"` : groups.today[0] ? `اللي جاي: ${groups.today[0].title}` : 'مفيش حاجة متأخرة'}
@@ -82,10 +84,24 @@ export function Today() {
       <div className="grid grid-2" style={{ alignItems: 'start' }}>
         <div className="stack" style={{ gap: 18 }}>
           <Section title="متأخرة" tone="var(--rose)" tasks={groups.late} />
+          {steps.length > 0 && (
+            <section className="stack">
+              <div className="row"><h2>خطوات عليك</h2><span className="num muted">{steps.length}</span></div>
+              {steps.map(({ t, x }) => {
+                const due = dueLabel(x.dueAt ?? t.dueAt)
+                return (
+                  <button key={x.id} className="task-row" style={{ textAlign: 'start', width: '100%' }} onClick={() => useUI.getState().openTask(t.id)}>
+                    <span className="body"><span className="title">{x.title}</span><span className="meta"><span>في مهمة: {t.title}</span></span></span>
+                    <span className={`num tone-${due.tone}`} style={{ fontSize: 12, whiteSpace: 'nowrap' }}>{due.text}</span>
+                  </button>
+                )
+              })}
+            </section>
+          )}
           <Section title="النهارده" tasks={groups.today} empty={groups.late.length === 0 ? 'مفيش مهام النهارده' : undefined} />
           <Section title="الأيام الجاية" tasks={groups.soon} />
           <Section title="من غير ميعاد" tasks={groups.undated} />
-          {mine.length === 0 && (
+          {mine.length === 0 && steps.length === 0 && (
             <div className="card">
               <Empty icon="tasks" title="مفيش مهام عليك لسه">
                 <button className="btn primary" onClick={() => openNewTask()}><Icon name="plus" />{' ضيف أول مهمة'}</button>

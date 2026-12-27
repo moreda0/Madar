@@ -71,6 +71,16 @@ export interface Subtask {
   id: ID
   title: string
   done: boolean
+  /** someone other than the person doing the task. Nothing here = theirs */
+  assigneeId?: ID
+  /** its own deadline. Nothing here = the task's */
+  dueAt?: string // ISO
+  // the server decides these three
+  doneAt?: string
+  /** added by the person doing the task: progress only, it can't raise their score */
+  own?: boolean
+  /** given by someone who doesn't lead its owner: stays out of the score */
+  peer?: boolean
 }
 
 export interface Comment {

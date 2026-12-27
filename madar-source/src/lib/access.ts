@@ -34,6 +34,9 @@ export function managedUnits(units: OrgUnit[], memberships: Membership[], userId
   return out
 }
 
+/** People who own a step of this task */
+export const stepOwners = (t: Pick<Task, 'subtasks'>): ID[] => [...new Set(t.subtasks.flatMap((x) => (x.assigneeId ? [x.assigneeId] : [])))]
+
 export function canSeeTask(
   s: { units: OrgUnit[]; memberships: Membership[] },
   userId: ID,
@@ -42,14 +45,21 @@ export function canSeeTask(
   const role = roleIn(s.memberships, userId, t.companyId)
   if (!role) return false
   if (seesAll(role)) return true
-  if (t.assigneeId === userId || t.creatorId === userId) return true
+  if (t.assigneeId === userId || t.creatorId === userId || stepOwners(t).includes(userId)) return true
   if (role === 'manager') {
     const mine = managedUnits(s.units, s.memberships, userId, t.companyId)
     if (t.unitId && mine.has(t.unitId)) return true
-    const assigneeUnit = s.memberships.find((m) => m.userId === t.assigneeId && m.companyId === t.companyId)?.unitId
-    return !!assigneeUnit && mine.has(assigneeUnit)
+    const people = [t.assigneeId, ...stepOwners(t)]
+    return s.memberships.some((m) => m.companyId === t.companyId && people.includes(m.userId) && !!m.unitId && mine.has(m.unitId))
   }
   return false
+}
+
+/** A manager's own reach over a task: its unit or the person doing it. Seeing it only for a step's sake doesn't count */
+function canLeadTask(s: { units: OrgUnit[]; memberships: Membership[] }, userId: ID, t: Task): boolean {
+  const mine = managedUnits(s.units, s.memberships, userId, t.companyId)
+  const unit = s.memberships.find((m) => m.userId === t.assigneeId && m.companyId === t.companyId)?.unitId
+  return (!!t.unitId && mine.has(t.unitId)) || (!!unit && mine.has(unit))
 }
 
 /** May change a task's title, deadline, person… The rest of its people can move it, tick steps and comment */
@@ -57,7 +67,7 @@ export function canEditTask(s: { units: OrgUnit[]; memberships: Membership[] }, 
   const role = roleIn(s.memberships, userId, t.companyId)
   if (!role) return false
   if (role === 'admin' || t.creatorId === userId) return true
-  return role === 'manager' && t.assigneeId !== userId && canSeeTask(s, userId, t)
+  return role === 'manager' && t.assigneeId !== userId && canLeadTask(s, userId, t)
 }
 
 /** May move a task, tick its steps and comment: whoever may edit it, and the person doing it */

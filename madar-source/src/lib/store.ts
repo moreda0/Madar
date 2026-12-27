@@ -17,9 +17,10 @@ import type {
   Task,
   User,
 } from './types'
-import { isPeerWork, leadsOf, roleIn } from './access'
+import { isPeerWork, leadsOf, roleIn, stepOwners } from './access'
 import { kpiPeriodKey } from './performance'
 import { buildSeed } from './seed'
+import { settleSteps } from './steps'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
 import { kvDel, kvGet, saver } from './storage'
 import { fmtDay, fmtShortDate, randomSecret, uid, STATUS_LABEL } from './utils'
@@ -143,6 +144,22 @@ export const useStore = create<State>()(
           return { notifications: [{ ...n, id: n.id ?? uid('n_'), at: new Date().toISOString(), read: false }, ...s.notifications] }
         })
 
+      /** tell people about the steps they were just given, and the task's people about a step someone else finished */
+      const tellSteps = (before: Task | null, t: Task, actorId: ID) => {
+        const was = (id: ID) => before?.subtasks.find((x) => x.id === id)
+        for (const u of stepOwners(t)) {
+          const got = t.subtasks.filter((x) => x.assigneeId === u && !x.done && was(x.id)?.assigneeId !== u)
+          if (u === actorId || !got.length) continue
+          const what = got.length === 1 ? 'خطوة' : got.length === 2 ? 'خطوتين' : `${got.length} ${got.length <= 10 ? 'خطوات' : 'خطوة'}`
+          push({ userId: u, companyId: t.companyId, kind: 'assigned', title: got.every((x) => x.peer) ? `${nameOf(actorId)} ${did(userOf(actorId), 'طلبت', 'طلب')} منك ${what} في مهمة` : `${nameOf(actorId)} ${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بـ${what.replace(/^(\d)/, ' $1')} في مهمة`, body: `${got.map((x) => x.title).join(' · ')} (${t.title})`, taskId: t.id })
+        }
+        for (const x of t.subtasks) {
+          if (!x.done || !x.assigneeId || x.assigneeId === t.assigneeId || !was(x.id) || was(x.id)!.done) continue
+          for (const w of new Set([t.creatorId, t.assigneeId]))
+            if (w && w !== actorId) push({ userId: w, companyId: t.companyId, kind: 'status', title: `${nameOf(actorId)} ${did(userOf(actorId), 'خلّصت', 'خلّص')} خطوة`, body: `${x.title} (${t.title})`, taskId: t.id })
+        }
+      }
+
       return {
         ...seedData(),
         currentUserId: null,
@@ -218,17 +235,20 @@ export const useStore = create<State>()(
           const id = uid('t_')
           const now = new Date().toISOString()
           const peer = isPeerWork(get(), actorId, t)
-          set((s) => ({ tasks: [{ ...t, peer: peer || undefined, id, comments: [], createdAt: now, ...(t.status === 'done' ? { completedAt: now } : t.status === 'review' ? { submittedAt: now } : {}) }, ...s.tasks] }))
+          const task: Task = { ...t, subtasks: settleSteps(get(), actorId, null, t, now), peer: peer || undefined, id, comments: [], createdAt: now, ...(t.status === 'done' ? { completedAt: now } : t.status === 'review' ? { submittedAt: now } : {}) }
+          set((s) => ({ tasks: [task, ...s.tasks] }))
           if (t.assigneeId && t.assigneeId !== actorId)
             push({ userId: t.assigneeId, companyId: t.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${peer ? `${did(userOf(actorId), 'طلبت', 'طلب')} منك مهمة جديدة` : `${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة جديدة`}`, body: t.title, taskId: id })
+          tellSteps(null, task, actorId)
           return id
         },
-        addTaskFor: (t, assigneeIds, actorId) => [...new Set(assigneeIds)].map((assigneeId) => get().addTask({ ...t, assigneeId, subtasks: t.subtasks.map((x) => ({ ...x, id: uid('s_') })) }, actorId)),
+        addTaskFor: (t, assigneeIds, actorId) => [...new Set(assigneeIds)].map((assigneeId) => get().addTask({ ...t, assigneeId, subtasks: t.subtasks.map((x) => ({ ...x, id: uid('s_'), assigneeId: undefined })) }, actorId)),
         updateTask: (id, patch, actorId) => {
           const before = get().tasks.find((t) => t.id === id)
           if (!before) return
           const next: Task = { ...before, ...patch }
           if (next.assigneeId !== before.assigneeId || next.companyId !== before.companyId) next.peer = isPeerWork(get(), actorId, next) || undefined
+          if (patch.subtasks || next.companyId !== before.companyId) next.subtasks = settleSteps(get(), actorId, before, next, new Date().toISOString())
           if (patch.status && patch.status !== before.status) {
             const now = new Date().toISOString()
             next.completedAt = patch.status === 'done' ? now : undefined
@@ -236,6 +256,7 @@ export const useStore = create<State>()(
             next.submittedAt = patch.status === 'review' ? now : patch.status === 'done' ? before.submittedAt : undefined
           }
           set((s) => ({ tasks: s.tasks.map((t) => (t.id === id ? next : t)) }))
+          tellSteps(before, next, actorId)
 
           if (patch.assigneeId && patch.assigneeId !== before.assigneeId && patch.assigneeId !== actorId)
             push({ userId: patch.assigneeId, companyId: next.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${next.peer ? `${did(userOf(actorId), 'طلبت', 'طلب')} منك مهمة` : `${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة`}`, body: next.title, taskId: id })
@@ -262,7 +283,7 @@ export const useStore = create<State>()(
           const task = get().tasks.find((t) => t.id === taskId)
           if (!task) return
           set((s) => ({ tasks: s.tasks.map((t) => (t.id === taskId ? { ...t, comments: [...t.comments, c] } : t)) }))
-          const watchers = new Set([task.creatorId, task.assigneeId].filter(Boolean) as ID[])
+          const watchers = new Set([task.creatorId, task.assigneeId, ...stepOwners(task)].filter(Boolean) as ID[])
           watchers.delete(userId)
           watchers.forEach((w) =>
             push({ userId: w, companyId: task.companyId, kind: 'comment', title: `${nameOf(userId)} ${did(userOf(userId), 'علّقت', 'علّق')} على "${task.title}"`, body: text, taskId }),

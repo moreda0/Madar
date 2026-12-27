@@ -26,7 +26,7 @@ export const lastMonths = (n: number, from = monthKey()) => Array.from({ length:
 export type PartKey = 'delivery' | 'punctuality' | 'plan' | 'rating' | 'quality'
 
 export const PARTS: { key: PartKey; label: string; weight: number; hint: string }[] = [
-  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه أو زميله بيطلبها منه مش داخلة' },
+  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. المهمة اللي ما اتسلمتش في ميعادها بتاخد نسبة الخطوات اللي خلصت في ميعادها، والخطوة اللي ليها مسؤول لوحدها بتتحسب عليه هو. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه أو زميله بيطلبها منه مش داخلة' },
   { key: 'punctuality', label: 'الالتزام بالمواعيد', weight: 20, hint: 'أيام الحضور في الميعاد والانصراف في الميعاد، من كل أيام الشغل (الغياب من غير إجازة بيتحسب لو الشركة مفعّلاه)' },
   { key: 'plan', label: 'تنفيذ خطة اليوم', weight: 15, hint: 'المهام اللي اتسلمت في نفس اليوم من اللي اتختارت مع الحضور' },
   { key: 'rating', label: 'تقييم المدير', weight: 20, hint: 'متوسط تقييم المدير الشهري' },
@@ -127,13 +127,36 @@ export const CRITERIA: { key: RatingCriterion; label: string }[] = [
 
 export const ratingAvg = (r: MonthlyRating) => CRITERIA.reduce((s, c) => s + (r.scores[c.key] ?? 0), 0) / CRITERIA.length
 
+const by = (at: string | undefined, due: string) => !!at && Date.parse(at) <= Date.parse(due)
+
+/** 0..1 for a task whose time is up: all of it when handed over on time, or else the part of its steps finished on
+ *  time. Steps the person added alone, or that belong to someone else, don't count. A step ticked before the server
+ *  kept times (0.14.15) has none, so months already scored don't move */
+export function taskShare(t: Task): number {
+  if (by(deliveredAt(t), t.dueAt!)) return 1
+  const steps = t.subtasks.filter((x) => !x.own && (!x.assigneeId || x.assigneeId === t.assigneeId))
+  return steps.length ? steps.filter((x) => x.done && by(x.doneAt, x.dueAt ?? t.dueAt!)).length / steps.length : 0
+}
+
+/** 0..1 for one person's steps in someone else's task, those due this month and already decidable. null = none.
+ *  A task handed over takes its unticked steps with it */
+export function stepsShare(t: Task, userId: ID, key: string, now: Date): number | null {
+  const all = t.subtasks.filter((x) => x.assigneeId === userId && !x.peer).map((x) => ({ at: x.done ? x.doneAt : deliveredAt(t), due: x.dueAt ?? t.dueAt }))
+    .filter((x) => x.due && inMonth(x.due, key) && (x.at || new Date(x.due) < now))
+  return all.length ? all.filter((x) => by(x.at, x.due!)).length / all.length : null
+}
+
 export function monthScore(data: ScoreInput, userId: ID, companyId: ID, key: string, now = new Date()): MonthScore {
   const mine = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId === userId)
 
   // tasks due this month that are already decidable (handed over, or past due)
   // …given by someone who leads them: work people set for themselves or ask of each other doesn't raise or lower a score
   const due = mine.filter((t) => t.creatorId !== userId && !t.peer && inMonth(t.dueAt, key) && (deliveredAt(t) || new Date(t.dueAt!) < now))
-  const onTime = due.filter((t) => { const d = deliveredAt(t); return d && new Date(d) <= new Date(t.dueAt!) })
+  // …and the steps their leads gave them in other people's tasks: one share per task
+  const steps = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId !== userId).map((t) => stepsShare(t, userId, key, now)).filter((x): x is number => x !== null)
+  const items = due.length + steps.length
+  const earned = due.reduce((s, t) => s + taskShare(t), 0) + steps.reduce((s, x) => s + x, 0)
+  const earnedText = Number.isInteger(earned) ? String(earned) : (Math.floor(earned * 10) / 10).toFixed(1)
 
   const att = data.attendance.filter((a) => a.userId === userId && a.companyId === companyId && inMonth(a.checkInAt, key))
   const am = attendanceMonth(data, userId, companyId, key, now)
@@ -156,7 +179,7 @@ export function monthScore(data: ScoreInput, userId: ID, companyId: ID, key: str
   const quality = rated.length ? rated.reduce((s, t) => s + (t.rating ?? 0), 0) / rated.length : null
 
   const values: Record<PartKey, { v: number | null; d: string }> = {
-    delivery: { v: due.length ? onTime.length / due.length : null, d: due.length ? `${onTime.length} من ${due.length} مهمة` : 'مفيش مهام مستحقة' },
+    delivery: { v: items ? earned / items : null, d: items ? `${earnedText} من ${items} مهمة` : 'مفيش مهام مستحقة' },
     punctuality: { v: workDays ? am.onTime / workDays : null, d: workDays ? `${am.onTime} من ${workDays} يوم في الميعاد${extra ? ` (${extra})` : ''}` : 'مفيش حضور مسجل' },
     plan: { v: planned.length ? plannedDone.length / planned.length : null, d: planned.length ? `${plannedDone.length} من ${planned.length} مهمة` : 'مفيش خطط يومية' },
     rating: { v: rating ? (ratingAvg(rating) - 1) / 4 : null, d: rating ? `${ratingAvg(rating).toFixed(1)} من 5` : 'لسه ما اتقيمش' },

@@ -21,6 +21,12 @@ create function t.push(k text, rid text, d jsonb, b jsonb default null, del bool
 create function t.get(k text, rid text) returns jsonb language sql as $$ select data from records where kind = k and id = rid and not deleted $$;
 create function t.sees(k text) returns text language sql as $$ select coalesce(string_agg(id, ',' order by id), '') from records where kind = k and not deleted $$;
 create function t.edit(k text, rid text, patch jsonb) returns text language sql as $$ select t.push(k, rid, t.get(k, rid) || patch, t.get(k, rid)) $$;
+create function t.step(rid text, sid text) returns jsonb language sql as $$ select x from jsonb_array_elements(t.get('tasks', rid) -> 'subtasks') x where x ->> 'id' = sid $$;
+create function t.edit_step(rid text, sid text, patch jsonb) returns text language sql as $$
+  select t.edit('tasks', rid, jsonb_build_object('subtasks', (select jsonb_agg(case when x ->> 'id' = sid then x || patch else x end) from jsonb_array_elements(t.get('tasks', rid) -> 'subtasks') x))) $$;
+create function t.drop_step(rid text, sid text) returns text language sql as $$
+  select t.edit('tasks', rid, jsonb_build_object('subtasks', (select coalesce(jsonb_agg(x), '[]') from jsonb_array_elements(t.get('tasks', rid) -> 'subtasks') x where x ->> 'id' <> sid))) $$;
+create function t.add_step(rid text, step jsonb) returns text language sql as $$ select t.edit('tasks', rid, jsonb_build_object('subtasks', (t.get('tasks', rid) -> 'subtasks') || jsonb_build_array(step))) $$;
 grant execute on all functions in schema t to authenticated;
 
 set role authenticated;
@@ -155,6 +161,28 @@ select t.as('emp'), t.ok('the others stay open', t.get('tasks', 'gu4') ->> 'stat
 select t.as('peer') , t.push('notifications', 'ngu5', t.get('notifications', 'ngu5'), null, true) \g /dev/null
 select t.as('lead'), t.push('tasks', x, t.get('tasks', x), null, true) from unnest(array['gu3', 'gu4', 'gu5']) x \g /dev/null
 select t.ok('lead rates', t.edit('tasks', 't1', '{"rating":4,"ratedBy":"u3"}') = 'ok');
+
+-- steps with an owner of their own. u3 leads u4, not u5; u2 runs the company
+select t.as('lead'), t.ok('a lead gives steps away', t.push('tasks', 'st', '{"id":"st","companyId":"c1","title":"S","creatorId":"u3","assigneeId":"u5","status":"todo","comments":[],"subtasks":[{"id":"a","title":"a","done":false},{"id":"b","title":"b","done":false,"assigneeId":"u4","dueAt":"2030-01-01T00:00:00Z","peer":true,"own":true},{"id":"c","title":"c","done":false,"assigneeId":"u2"}]}') = 'ok');
+select t.ok('counts for their own team only, whatever the app says', not t.step('st', 'b') ? 'peer' and not t.step('st', 'b') ? 'own' and t.step('st', 'c') -> 'peer' = 'true');
+select t.ok('not to someone outside', t.edit_step('st', 'a', '{"assigneeId":"u6"}') = 'not-in-company');
+select t.as('emp'), t.ok('its owner sees the task', t.get('tasks', 'st') is not null);
+select t.ok('and ticks only their step', t.edit_step('st', 'a', '{"done":true}') = 'forbidden' and t.edit_step('st', 'b', '{"done":true,"doneAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.step('st', 'b') ->> 'doneAt')::timestamptz > now() - interval '25 hours');
+select t.ok('not its deadline or title', t.edit_step('st', 'b', '{"dueAt":"2031-01-01T00:00:00Z"}') = 'forbidden' and t.edit_step('st', 'b', '{"title":"z"}') = 'forbidden' and t.drop_step('st', 'b') = 'forbidden' and t.add_step('st', '{"id":"z","title":"z","done":true}') = 'forbidden');
+select t.ok('nor the task', t.edit('tasks', 'st', '{"status":"done"}') = 'forbidden' and t.edit('tasks', 'st', '{"title":"z"}') = 'forbidden' and t.edit('tasks', 'st', '{"comments":[{"id":"q1","userId":"u4","text":"hi"}]}') = 'ok');
+select t.as('peer'), t.ok('the person doing it ticks what is theirs', t.edit_step('st', 'a', '{"done":true}') = 'ok' and (t.step('st', 'a') ->> 'doneAt')::timestamptz > now() - interval '1 minute' and t.edit_step('st', 'c', '{"done":true}') = 'forbidden' and t.edit_step('st', 'b', '{"done":false}') = 'forbidden');
+select t.ok('the time can''t be moved', t.edit_step('st', 'a', '{"doneAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.step('st', 'a') ->> 'doneAt')::timestamptz > now() - interval '1 minute');
+select t.ok('steps they add are marked', t.add_step('st', '{"id":"d","title":"d","done":true}') = 'ok' and t.step('st', 'd') -> 'own' = 'true' and t.edit_step('st', 'd', '{"own":false}') = 'ok' and t.step('st', 'd') -> 'own' = 'true');
+select t.ok('they remove only those', t.drop_step('st', 'a') = 'forbidden' and t.add_step('st', '{"id":"e","title":"e","done":false,"assigneeId":"u4"}') = 'forbidden' and t.add_step('st', '{"id":"a","title":"a","done":true}') = 'bad-steps' and t.drop_step('st', 'd') = 'ok');
+select t.ok('unticking takes the time away', t.edit_step('st', 'a', '{"done":false}') = 'ok' and not t.step('st', 'a') ? 'doneAt');
+select t.as('other'), t.ok('nobody else sees it', t.get('tasks', 'st') is null);
+select t.as('emp') \g /dev/null
+select t.ok('a colleague''s step', t.push('tasks', 'sp', '{"id":"sp","companyId":"c1","title":"S","creatorId":"u4","assigneeId":"u4","status":"todo","comments":[],"subtasks":[{"id":"a","title":"a","done":false,"assigneeId":"u5"}]}') = 'ok' and t.step('sp', 'a') -> 'peer' = 'true');
+select t.as('admin'), t.ok('given by an admin, it counts', t.add_step('sp', '{"id":"b","title":"b","done":false,"assigneeId":"u5","dueAt":"2030-01-01T00:00:00Z"}') = 'ok' and not t.step('sp', 'b') ? 'peer');
+select t.as('emp'), t.ok('and the task''s maker can''t touch it', t.edit_step('sp', 'b', '{"dueAt":"2031-01-01T00:00:00Z"}') = 'forbidden' and t.edit_step('sp', 'b', '{"done":true}') = 'forbidden' and t.drop_step('sp', 'b') = 'forbidden' and t.drop_step('sp', 'a') = 'ok');
+select t.as('lead'), t.push('tasks', 'st', t.get('tasks', 'st'), null, true) \g /dev/null
+select t.as('emp'), t.push('tasks', 'sp', t.get('tasks', 'sp'), null, true) \g /dev/null
+select t.push('notifications', n.id, n.data, null, true) from records n where n.kind = 'notifications' and n.data ->> 'taskId' in ('st', 'sp') \g /dev/null
 
 -- two people editing one task at once keep both edits
 select t.as('admin'), t.push('tasks', 't2', '{"id":"t2","companyId":"c1","title":"B2","creatorId":"u2","assigneeId":"u5","status":"todo","subtasks":[],"comments":[{"id":"a","userId":"u2","text":"1"}]}',

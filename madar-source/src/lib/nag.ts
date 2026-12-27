@@ -2,9 +2,10 @@
 // moment the task is made until it is finished or handed in for review. One reminder for all of a
 // person's open tasks together, in the company's working hours only.
 // supabase/functions/madar-push carries the part between the marks word for word (a test checks).
-import type { Company, Leave, Task } from './types'
+import type { Company, Leave, Subtask, Task } from './types'
 
-type NagTask = Pick<Task, 'id' | 'companyId' | 'title' | 'status' | 'assigneeId' | 'createdAt' | 'dueAt'>
+type NagTask = Pick<Task, 'id' | 'companyId' | 'title' | 'status' | 'assigneeId' | 'createdAt' | 'dueAt'> & { subtasks?: Subtask[] }
+type NagStep = Subtask
 type NagCompany = Pick<Company, 'id' | 'workStart' | 'workEnd' | 'tz' | 'workDays'>
 type NagLeave = Pick<Leave, 'userId' | 'companyId' | 'from' | 'to' | 'status'>
 
@@ -26,16 +27,27 @@ export function atWork(c: NagCompany, now: number): boolean {
   return days.includes(day) && (night ? at >= start || at < end : at >= start && at < end)
 }
 
+/** steps with a deadline or an owner of their own, still open: whose they are, and when they are due */
+export function stepDues(t: NagTask): { id: string; title: string; userId?: string; dueAt?: string }[] {
+  return (t.subtasks ?? [])
+    .filter((x: NagStep) => !x.done && (x.dueAt || (x.assigneeId && x.assigneeId !== t.assigneeId)))
+    .map((x: NagStep) => ({ id: x.id, title: `${x.title} (${t.title})`, userId: x.assigneeId ?? t.assigneeId, dueAt: x.dueAt ?? t.dueAt }))
+}
+
 /** who to remind right now, and of which tasks: the nearest due date first */
 export function nagList(d: { tasks: NagTask[]; companies: NagCompany[]; leaves: NagLeave[] }, now: number): Map<string, NagTask[]> {
   const open = new Map(d.companies.map((c) => [c.id, atWork(c, now)]))
   const off = d.leaves.filter((l) => (!l.status || l.status === 'approved') && Date.parse(l.from) <= now && now < Date.parse(l.to))
   const out = new Map<string, NagTask[]>()
   for (const t of d.tasks) {
-    if (!t.assigneeId || (t.status !== 'todo' && t.status !== 'doing')) continue
+    if (t.status !== 'todo' && t.status !== 'doing') continue
     if (!open.get(t.companyId) || now - Date.parse(t.createdAt) < NAG_MS) continue
-    if (off.some((l) => (!l.companyId || l.companyId === t.companyId) && (!l.userId || l.userId === t.assigneeId))) continue
-    out.set(t.assigneeId, [...(out.get(t.assigneeId) ?? []), t])
+    // the person doing it, and whoever owns an open step in it
+    const work = [{ userId: t.assigneeId, task: t }, ...stepDues(t).filter((x) => x.userId !== t.assigneeId).map((x) => ({ userId: x.userId, task: { ...t, title: x.title, dueAt: x.dueAt } }))]
+    for (const { userId, task } of work) {
+      if (!userId || off.some((l) => (!l.companyId || l.companyId === t.companyId) && (!l.userId || l.userId === userId))) continue
+      out.set(userId, [...(out.get(userId) ?? []), task])
+    }
   }
   for (const list of out.values()) list.sort((a, b) => (a.dueAt ? Date.parse(a.dueAt) : Infinity) - (b.dueAt ? Date.parse(b.dueAt) : Infinity) || Date.parse(a.createdAt) - Date.parse(b.createdAt))
   return out

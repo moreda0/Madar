@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
-import { canEditTask, canSeeTask, canWorkOn, roleIn, teamOf, useCompanyMap, useUserMap } from '../lib/access'
+import { canEditTask, canSeeTask, canWorkOn, roleIn, stepOwners, teamOf, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
+import { canChangeStep, canTickStep } from '../lib/steps'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { taskMessage, waLink, waNumber } from '../lib/whatsapp'
@@ -33,6 +34,7 @@ export function TaskDrawer() {
   const role = roleIn(memberships, me, task.companyId)
   const canEdit = canEditTask({ units, memberships }, me, task)
   const canWork = canWorkOn({ units, memberships }, me, task)
+  const canTalk = canWork || stepOwners(task).includes(me)
   const canDelete = role === 'admin' || task.creatorId === me
   // the stars feed the score, so they belong to whoever leads this person
   const canRate = task.assigneeId !== me && (role === 'admin' || teamOf({ units, memberships }, me, task.companyId).some((m) => m.userId === task.assigneeId))
@@ -143,13 +145,21 @@ export function TaskDrawer() {
                   className={`check ${s.done ? 'on' : ''}`}
                   aria-label={s.title}
                   aria-pressed={s.done}
-                  disabled={!canWork}
+                  disabled={!canTickStep({ units, memberships }, me, task, s, canEdit)}
                   onClick={() => updateTask(task.id, { subtasks: task.subtasks.map((x) => (x.id === s.id ? { ...x, done: !x.done } : x)) }, me)}
                 >
                   {s.done && <Icon name="check" size={15} stroke={2.6} />}
                 </button>
-                <span style={{ flex: 1, textDecoration: s.done ? 'line-through' : 'none', color: s.done ? 'var(--muted)' : undefined }}>{s.title}</span>
-                {canEdit && (
+                <span style={{ flex: 1, textDecoration: s.done ? 'line-through' : 'none', color: s.done ? 'var(--muted)' : undefined }}>
+                  {s.title}
+                  {(s.assigneeId || s.dueAt) && (
+                    <span className="row wrap" style={{ gap: 8, fontSize: 12, marginTop: 2 }}>
+                      {s.assigneeId && <span className="muted">{s.assigneeId === me ? 'عليك' : users[s.assigneeId]?.name}</span>}
+                      {s.dueAt && <span className={`tone-${s.done ? 'muted' : dueLabel(s.dueAt).tone}`}>{fmtDay(s.dueAt)} · <span className="num">{fmtTime(s.dueAt)}</span></span>}
+                    </span>
+                  )}
+                </span>
+                {canChangeStep({ units, memberships }, me, task, s, canEdit) && (
                   <button className="btn ghost icon sm" aria-label="شيل الخطوة" onClick={() => updateTask(task.id, { subtasks: task.subtasks.filter((x) => x.id !== s.id) }, me)}>
                     <Icon name="close" size={15} />
                   </button>
@@ -186,7 +196,7 @@ export function TaskDrawer() {
               </div>
             </div>
           ))}
-          {canWork && <form
+          {canTalk && <form
             className="row"
             onSubmit={(e) => {
               e.preventDefault()

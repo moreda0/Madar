@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useStore, useUI } from './store'
 import { playRing, ringFor } from './ring'
-import { NAG_MS, nagList, nagText } from './nag'
+import { NAG_MS, nagList, nagText, stepDues } from './nag'
 import { pushState } from './push'
 
 /** Ask once for permission to show system notifications */
@@ -47,7 +47,22 @@ export function useReminderEngine() {
       const s = useStore.getState()
       const now = Date.now()
       for (const t of s.tasks) {
-        if (!t.dueAt || t.status === 'done') continue
+        if (t.status === 'done') continue
+        for (const x of stepDues(t)) {
+          if (!x.dueAt) continue
+          const due = new Date(x.dueAt).getTime()
+          const rem = `rem:${t.id}:${x.id}:${x.dueAt}`, late = `late:${t.id}:${x.id}:${x.dueAt}`
+          if (t.remindBefore > 0 && now >= due - t.remindBefore * 60000 && now < due && x.userId && !s.firedReminders[rem]) {
+            s.markReminderFired(rem)
+            s.notify({ id: rem, userId: x.userId, companyId: t.companyId, kind: 'reminder', title: `فاضل ${Math.max(1, Math.round((due - now) / 60000))} دقيقة على ميعاد خطوة`, body: x.title, taskId: t.id })
+          }
+          if (now >= due && now - due < 3 * 864e5 && !s.firedReminders[late]) {
+            s.markReminderFired(late)
+            for (const u of new Set([x.userId, t.assigneeId, t.creatorId]))
+              if (u) s.notify({ id: `${late}:${u}`, userId: u, companyId: t.companyId, kind: 'overdue', title: 'خطوة عدّت ميعادها', body: x.title, taskId: t.id })
+          }
+        }
+        if (!t.dueAt) continue
         const due = new Date(t.dueAt).getTime()
         const audience = new Set([t.assigneeId, t.creatorId].filter(Boolean) as string[])
         const remKey = `rem:${t.id}:${t.dueAt}` // a new due date re-arms them

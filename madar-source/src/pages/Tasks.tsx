@@ -4,6 +4,7 @@ import { useStore, useUI } from '../lib/store'
 import { canWorkOn, useCompanyMap, useUserMap, useVisibleTasks } from '../lib/access'
 import type { Priority, Task, TaskStatus } from '../lib/types'
 import { dueLabel, fmtDay, fmtMonth, hexA, PRIORITY_COLOR, PRIORITY_LABEL, PRIORITY_WEIGHT, sameDay, STATUS_LABEL, STATUS_ORDER, ink } from '../lib/utils'
+import { isMine } from '../lib/steps'
 import { TaskRow } from '../components/TaskRow'
 import { Avatar, Empty } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -25,7 +26,7 @@ export function Tasks() {
     const needle = q.trim()
     return all
       .filter((t) => !needle || t.title.includes(needle) || t.description.includes(needle))
-      .filter((t) => who === 'all' || (who === 'me' ? t.assigneeId === me : t.assigneeId !== me && (who === 'others' || t.creatorId === me)))
+      .filter((t) => who === 'all' || (who === 'me' ? isMine(t, me) : t.assigneeId !== me && (who === 'others' || t.creatorId === me)))
       .filter((t) => prio === 'all' || t.priority === prio)
   }, [all, q, who, prio, me])
 

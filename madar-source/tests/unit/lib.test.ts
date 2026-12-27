@@ -9,6 +9,7 @@ import { isComplex, localAssistant, type AssistantData } from '../../src/lib/ass
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
 import { did } from '../../src/lib/words'
+import { canTickStep } from '../../src/lib/steps'
 import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
@@ -102,6 +103,24 @@ describe('monthly score', () => {
   it('sent back and past due counts as late', () => expect(part(score([task({ dueAt, status: 'doing' })]), 'delivery')).toBe(0))
   it('my own tasks neither help nor hurt', () => expect(part(score([task({ dueAt, creatorId: 'emp', status: 'done', completedAt: dueAt })]), 'delivery')).toBeNull())
   it('neither does what a colleague asked for', () => expect(part(score([task({ dueAt, creatorId: 'other', peer: true, status: 'done', completedAt: dueAt })]), 'delivery')).toBeNull())
+  it('a late task earns the steps finished on time', () => {
+    const s = (id: string, p = {}) => ({ id, title: id, done: true, doneAt: '2026-12-10T10:00:00Z', ...p })
+    const four = [s('1'), s('2'), s('3'), s('4')]
+    const v = (p: Partial<Task>) => part(score([task({ dueAt, status: 'doing', ...p })]), 'delivery')
+    expect(v({ subtasks: [...four, s('5', { done: false, doneAt: undefined })] })).toBe(0.8)
+    expect(v({ subtasks: [...four, s('5', { doneAt: '2026-12-11T10:00:00Z' })], status: 'done', completedAt: '2026-12-11T10:00:00Z' })).toBe(0.8)
+    expect(v({ subtasks: [s('1', { done: false })], status: 'done', completedAt: dueAt })).toBe(1) // all of it on time
+    expect(v({ subtasks: [s('1', { doneAt: undefined })] })).toBe(0) // ticked before times were kept: months already scored stay put
+    expect(v({ subtasks: [s('1', { own: true }), s('2', { own: true })] })).toBe(0) // steps they added alone
+    expect(v({ subtasks: [s('1'), s('2', { assigneeId: 'other', done: false, doneAt: undefined })] })).toBe(1) // someone else's delay
+    expect(v({ subtasks: [s('1', { dueAt: '2026-12-10T09:00:00Z' }), s('2')] })).toBe(0.5) // a step's own deadline
+  })
+  it('a step with an owner counts for its owner, unless a colleague asked for it', () => {
+    const st = (p = {}) => ({ id: 's', title: 's', assigneeId: 'emp', done: true, doneAt: '2026-12-10T10:00:00Z', ...p })
+    const v = (...steps: ReturnType<typeof st>[]) => part(score([task({ assigneeId: 'other', dueAt, subtasks: steps })]), 'delivery')
+    expect([v(st()), v(st({ doneAt: '2026-12-11T10:00:00Z' })), v(st({ peer: true })), v(st(), st({ id: 'x', done: false, doneAt: undefined }))]).toEqual([1, 0, null, 0.5])
+    expect(v(st({ done: false, doneAt: undefined, dueAt: '2026-12-30T10:00:00Z' }))).toBeNull() // not due yet
+  })
   it('the day plan counts what was done that day', () => {
     const t1 = task({ id: 'a', status: 'done', completedAt: '2026-12-10T12:00:00Z' }), t2 = task({ id: 'b', status: 'done', completedAt: '2026-12-15T12:00:00Z' })
     const a: AttendanceRecord = { id: 'x', userId: 'emp', companyId: 'c', checkInAt: '2026-12-10T07:00:00Z', checkOutAt: '2026-12-10T15:00:00Z', method: 'gps', late: false, plannedTaskIds: ['a', 'b'] }
@@ -183,6 +202,22 @@ describe('store', () => {
     s().updateTask(ids[0], { status: 'done' }, 'emp')
     expect(s().tasks.filter((x) => x.status === 'done').map((x) => x.id)).toEqual([ids[0]])
   })
+  it('steps: who hears, who ticks, who sees', () => {
+    const base = { companyId: 'c', title: 'T', description: '', status: 'todo' as const, priority: 'low' as const, creatorId: 'mgr', assigneeId: 'other', remindBefore: 0 }
+    const id = s().addTask({ ...base, subtasks: [{ id: 'a', title: 'a', done: false }, { id: 'b', title: 'b', done: false, assigneeId: 'emp' }] }, 'mgr')
+    const t = () => s().tasks.find((x) => x.id === id)!
+    const tick = (sid: string, by: string) => s().updateTask(id, { subtasks: t().subtasks.map((x) => (x.id === sid ? { ...x, done: true } : x)) }, by)
+    expect(s().notifications.filter((n) => n.userId === 'emp').map((n) => n.kind)).toEqual(['assigned'])
+    expect(t().subtasks[1].peer).toBeUndefined()
+    expect([canSeeTask(s(), 'emp', t()), canWorkOn(s(), 'emp', t())]).toEqual([true, false])
+    const can = (who: string, i: number) => canTickStep(s(), who, t(), t().subtasks[i], who === 'mgr')
+    expect([can('emp', 0), can('emp', 1), can('other', 0), can('other', 1), can('mgr', 1)]).toEqual([false, true, true, false, true])
+    tick('b', 'emp')
+    expect(t().subtasks[1].doneAt).toBeTruthy()
+    expect(s().notifications.filter((n) => n.kind === 'status').map((n) => n.userId).sort()).toEqual(['mgr', 'other'])
+    s().updateTask(id, { subtasks: [...t().subtasks, { id: 'z', title: 'z', done: true }] }, 'other')
+    expect(t().subtasks[2].own).toBe(true)
+  })
   it('a promotion waits for its date', () => {
     const p = { companyId: 'c', userId: 'emp', proposedBy: 'boss', toTitle: 'Lead', reason: 'x' }
     s().proposePromotion({ ...p, effectiveDate: '2999-01-01' }); s().decidePromotion(s().promotions[0].id, true, 'boss')
@@ -260,6 +295,11 @@ describe('a reminder of open tasks every 10 minutes', () => {
     const l = { id: 'l', from: '2026-12-21T22:00:00Z', to: '2026-12-22T22:00:00Z', type: 'x' }
     const n = (leave: object) => who([task({})], noon, { leaves: [{ ...l, ...leave }] }).length
     expect([n({ userId: 'emp', status: 'approved' }), n({ userId: 'emp', status: 'pending' }), n({ userId: 'other' }), n({ holiday: true })]).toEqual([0, 1, 1, 0])
+  })
+  it('whoever owns an open step hears about the step, not the task', () => {
+    const steps = [{ id: '1', title: 'خ', done: false, assigneeId: 'other' }, { id: '2', title: 'ص', done: true, assigneeId: 'boss' }, { id: '3', title: 'ع', done: false }]
+    const got = nagList({ tasks: [task({ title: 'م', subtasks: steps })], companies: [day], leaves: [] }, noon)
+    expect([...got].map(([u, l]) => [u, l.map((t) => t.title)])).toEqual([['emp', ['م']], ['other', ['خ (م)']]])
   })
   it('one reminder for all of them, the nearest due first', () => {
     const list = nagList({ tasks: [task({ title: 'أ' }), task({ title: 'ب', dueAt: '2026-12-30T10:00:00Z' }), task({ title: 'ج', dueAt: '2026-12-23T10:00:00Z' }), task({ title: 'د' })], companies: [day], leaves: [] }, noon).get('emp')!

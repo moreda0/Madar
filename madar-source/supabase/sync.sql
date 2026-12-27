@@ -146,6 +146,12 @@ language sql stable security definer set search_path = public as $$
   where kind = 'tasks' and not deleted and data ? 'meetingId' and data ->> 'assigneeId' = private.me()
 $$;
 
+-- "company:person" for whoever owns a step of this task
+create or replace function private.step_people(p_task jsonb) returns text[]
+language sql immutable as $$
+  select coalesce(array_agg((p_task ->> 'companyId') || ':' || (x #>> '{}')), '{}') from jsonb_path_query(p_task, '$.subtasks[*].assigneeId') x where jsonb_typeof(x) = 'string'
+$$;
+
 -- ---------- reading ----------
 
 alter table public.records enable row level security;
@@ -172,6 +178,8 @@ create policy records_read on public.records for select to authenticated using (
         or (data ->> 'companyId' = any ((select private.my_companies())::text[]) and (
           data ->> 'assigneeId' = (select private.me()) or data ->> 'creatorId' = (select private.me())
           or data ->> 'unitId' = any ((select private.my_units())::text[])
+          or (data ->> 'companyId') || ':' || (select private.me()) = any (private.step_people(data))
+          or private.step_people(data) && (select private.my_seen_people())::text[]
           or (data ->> 'companyId') || ':' || (data ->> 'assigneeId') = any ((select private.my_seen_people())::text[])))
       when 'attendance' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
       when 'ratings' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
@@ -280,6 +288,59 @@ create or replace function private.sane(p_at text, p_floor timestamptz) returns 
 language sql stable as $$ select private.iso(least(now(), greatest(p_at::timestamptz, p_floor))) $$;
 
 /*
+ The steps of a task: who may change what, and the three things the app may not decide alone: when a step was
+ done, whether the person doing the task added it (own), and whether its owner is led by whoever gave it (peer).
+ They feed the delivery score. src/lib/steps.ts shows people the same rules.
+*/
+create or replace function private.guard_steps(cur jsonb, nw jsonb, p_full boolean, p_me text, p_owner boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  olds jsonb := case when jsonb_typeof(cur -> 'subtasks') = 'array' then cur -> 'subtasks' else '[]' end;
+  news jsonb := case when jsonb_typeof(nw -> 'subtasks') = 'array' then nw -> 'subtasks' else '[]' end;
+  c text := nw ->> 'companyId'; moved boolean := cur ->> 'companyId' is distinct from nw ->> 'companyId';
+  mine boolean := coalesce(nw ->> 'assigneeId' = p_me, false);
+  people text[]; peers text[]; out jsonb := '[]'; o jsonb; n jsonb; a text; leads boolean; free boolean;
+begin
+  if not nw ? 'subtasks' and not coalesce(cur ? 'subtasks', false) then return null; end if;
+  if olds = news and not moved then return olds; end if;
+  if not private.all_have_ids(news) or (select count(*) <> count(distinct x ->> 'id') from jsonb_array_elements(news) x) then perform private.no('bad-steps'); end if;
+  people := private.my_people(); peers := private.my_peers();
+  for o in select value from jsonb_array_elements(olds) loop
+    a := o ->> 'assigneeId';
+    leads := p_owner or coalesce((cur ->> 'companyId') || ':' || a = any (people), false);
+    free := (p_full and (a is null or o -> 'peer' = 'true' or leads)) or (mine and a is null and coalesce(o -> 'own' = 'true', false));
+    if coalesce(free, false) then continue; end if;
+    select value into n from jsonb_array_elements(news) where value ->> 'id' = o ->> 'id';
+    if n is null or n - 'done' - 'doneAt' - 'own' - 'peer' <> o - 'done' - 'doneAt' - 'own' - 'peer' then perform private.no('forbidden'); end if;
+    if coalesce(n -> 'done', 'false') <> coalesce(o -> 'done', 'false') and not coalesce(a = p_me, mine) then perform private.no('forbidden'); end if;
+  end loop;
+  for n in select value from jsonb_array_elements(news) loop
+    select value into o from jsonb_array_elements(olds) where value ->> 'id' = n ->> 'id';
+    a := n ->> 'assigneeId';
+    if o is null and not p_full and (not mine or a is not null or n ? 'dueAt') then perform private.no('forbidden'); end if;
+    if a is not null and (moved or a is distinct from o ->> 'assigneeId') then
+      -- only whoever may edit the task hands out its steps, to the same people they may give a task to
+      if not p_full then perform private.no('forbidden'); end if;
+      if private.role_of(a, c) is null then perform private.no('not-in-company'); end if;
+      leads := a <> p_me and (p_owner or c || ':' || a = any (people));
+      if a <> p_me and not leads and not c || ':' || a = any (peers) then perform private.no('forbidden'); end if;
+      n := n - 'peer' || case when leads then '{}' else '{"peer": true}'::jsonb end;
+    else
+      n := n - 'peer' || case when a is not null and o ? 'peer' then jsonb_build_object('peer', o -> 'peer') else '{}' end;
+    end if;
+    n := n - 'own' || case when o -> 'own' = 'true' or (o is null and cur is not null and mine and nw ->> 'creatorId' <> p_me) then '{"own": true}'::jsonb else '{}' end;
+    -- never in the future, and at most a day back (ticked with no network). Once ticked, the time stays
+    n := n || case
+      when n -> 'done' is distinct from 'true' then '{}'
+      when o -> 'done' = 'true' then case when o ? 'doneAt' then jsonb_build_object('doneAt', o -> 'doneAt') else '{}' end
+      else jsonb_build_object('doneAt', private.sane(coalesce(n ->> 'doneAt', private.iso(now())), now() - interval '1 day')) end;
+    if n -> 'done' is distinct from 'true' or (o -> 'done' = 'true' and not o ? 'doneAt') then n := n - 'doneAt'; end if;
+    out := out || jsonb_build_array(n);
+  end loop;
+  return out;
+end $$;
+
+/*
  Checks one change and returns the data to store. Raises when it isn't allowed.
  cur = stored version (null when new), nw = the wanted version, del = removing it.
 */
@@ -377,8 +438,10 @@ begin
         return cur;
       end if;
       if not full_ then
-        if role is null or cur ->> 'assigneeId' is distinct from me then perform private.no('forbidden'); end if;
-        perform private.only(cur, nw, '{status,completedAt,submittedAt,subtasks,comments}');
+        if role is null then perform private.no('forbidden'); end if;
+        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{status,completedAt,submittedAt,subtasks,comments}');
+        elsif c || ':' || me = any (private.step_people(cur)) then perform private.only(cur, nw, '{subtasks,comments}'); -- their own step
+        else perform private.no('forbidden'); end if;
       end if;
       if nw ->> 'creatorId' is distinct from cur ->> 'creatorId' or nw ->> 'createdAt' is distinct from cur ->> 'createdAt' then perform private.no('forbidden'); end if;
       if nw ->> 'companyId' is distinct from c and not owner and private.role_of(me, nw ->> 'companyId') is null then perform private.no('forbidden'); end if;
@@ -403,6 +466,7 @@ begin
     else
       nw := nw - 'peer';
     end if;
+    if cur ? 'subtasks' or nw ? 'subtasks' then nw := nw || jsonb_build_object('subtasks', private.guard_steps(cur, nw, full_, me, owner)); end if;
     -- the stars feed the score: they come from whoever leads this person, never from the person or a colleague
     if ((nw -> 'rating') is distinct from (cur -> 'rating') or (nw -> 'ratedBy') is distinct from (cur -> 'ratedBy'))
       and (nw ->> 'assigneeId' = me or not (admin or lead) or (nw ? 'rating' and nw ->> 'ratedBy' is distinct from me)) then perform private.no('forbidden'); end if;
@@ -802,7 +866,7 @@ grant select on public.records to authenticated;
 grant usage on schema public to anon, authenticated;
 grant usage on schema private to authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
-grant execute on function private.me(), private.my_companies(), private.my_admin_companies(), private.my_units(), private.my_people(), private.my_seen_companies(), private.my_seen_people(), private.my_coworkers(), private.my_meetings() to authenticated;
+grant execute on function private.me(), private.my_companies(), private.my_admin_companies(), private.my_units(), private.my_people(), private.my_seen_companies(), private.my_seen_people(), private.my_coworkers(), private.my_meetings(), private.step_people(jsonb) to authenticated;
 grant execute on function private.apply_records(jsonb, boolean) to authenticated;
 revoke all on function public.my_email(), public.is_member(), public.is_owner(), public.claim_workspace(text), public.push_records(jsonb, boolean), public.merge_record(text, text, jsonb, jsonb),
   public.team_access(), public.admin_companies(), public.new_invite(text), public.access_stamp(), public.company_qr(text, boolean), public.verify_qr(text, text), public.deleted_companies(), public.restore_company(text), public.records_stamp()
