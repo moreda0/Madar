@@ -16,6 +16,8 @@ import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
+import { buildReport, defaultReportMonth, reportMonths, reportTasks } from '../../src/lib/report'
+import { buildSeed } from '../../src/lib/seed'
 import { emptyData, useStore } from '../../src/lib/store'
 import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task, User } from '../../src/lib/types'
 
@@ -447,5 +449,57 @@ describe('task templates', () => {
     expect([clean.days, clean.steps.length]).toEqual([2, 3])
     expect(cleanTemplate({ ...tpl, days: undefined }).days).toBe(2) // steps with dates need an end after them
     for (const x of STARTERS) expect(cleanTemplate(x)).toEqual(x)
+  })
+})
+
+describe('monthly Excel report', () => {
+  const values = (sheet: { data: unknown[][] }) => sheet.data.map((r) => r.map((c) => (c && typeof c === 'object' && 'value' in c ? (c as { value: unknown }).value : c)))
+  const rowOf = (sheet: { data: unknown[][] }, name: string) => values(sheet).find((r) => r[0] === name)!
+  it('says what the Performance screen says, for everyone and every month', () => {
+    const d = buildSeed(), now = new Date()
+    for (const c of d.companies) {
+      const team = watchedBy(d, 'u_ayman', c.id)
+      for (const key of reportMonths(d, c.id, now)) {
+        const [summary, tasks] = buildReport(d, c, team, key, now)
+        const head = values(summary).find((r) => r[0] === 'الموظف')!
+        for (const m of team) {
+          const s = monthScore(d, m.userId, c.id, key, now)
+          const row = rowOf(summary, d.users.find((u) => u.id === m.userId)!.name)
+          expect(row[head.indexOf('الدرجة من 100')]).toBe(s.score ?? '—')
+          s.parts.forEach((p) => expect(row[head.findIndex((h) => String(h).startsWith(p.label))]).toBe(p.value ?? '—'))
+          // the tasks sheet adds up to the delivery part
+          const shares = reportTasks(d.tasks, m.userId, c.id, key, now).flatMap((t) => (t.share === null ? [] : [t.share]))
+          const delivery = s.parts.find((p) => p.key === 'delivery')!.value
+          if (delivery === null) expect(shares).toEqual([])
+          else expect(shares.reduce((a, b) => a + b, 0) / shares.length).toBeCloseTo(delivery)
+        }
+        expect(tasks.data.length).toBeGreaterThan(3)
+      }
+    }
+  })
+  const now = new Date('2026-12-27T12:00:00Z')
+  const t = (id: string, p: Partial<Task>): Task => ({ id, companyId: 'c', title: id, description: '', status: 'todo', priority: 'medium', assigneeId: 'emp', creatorId: 'boss', remindBefore: 0, subtasks: [], comments: [], createdAt: '2026-12-01T08:00:00Z', ...p })
+  const base = { users: [{ id: 'emp', name: 'موظف', initials: '' }], units: [], companies: [day], attendance: [], ratings: [], leaves: [] }
+  const team: Membership[] = [{ userId: 'emp', companyId: 'c', role: 'employee' }]
+  it('nobody without attendance looks absent', () => {
+    const at = buildReport({ ...base, tasks: [] }, { ...day, countAbsence: true }, team, '2026-12', now)[2]
+    expect(rowOf(at, 'موظف')).toEqual(['موظف', 'مفيش حضور متسجل', '—', '—', '—', '—', '—'])
+    expect(values(buildReport({ ...base, tasks: [] }, day, team, '2026-12', now)[2]).find((r) => r[0] === 'الموظف')).not.toContain('غياب')
+  })
+  it('says why a task is out of the score, and carries late ones from before', () => {
+    const list = reportTasks([
+      t('own', { creatorId: 'emp', dueAt: '2026-12-10T10:00:00Z' }), t('peer', { peer: true, dueAt: '2026-12-10T10:00:00Z' }), t('future', { dueAt: '2026-12-30T10:00:00Z' }), t('none', {}),
+      t('old', { dueAt: '2026-11-10T10:00:00Z' }), t('oldDone', { dueAt: '2026-11-10T10:00:00Z', status: 'done', completedAt: '2026-12-02T10:00:00Z' }), t('late', { dueAt: '2026-12-10T10:00:00Z' }),
+      t('gone', { dueAt: '2026-11-10T10:00:00Z', status: 'done', completedAt: '2026-11-09T10:00:00Z' }),
+      t('helped', { assigneeId: 'other', dueAt: '2026-12-10T10:00:00Z', subtasks: [{ id: 's', title: 's', done: true, doneAt: '2026-12-09T10:00:00Z', assigneeId: 'emp' }] }),
+    ], 'emp', 'c', '2026-12', now)
+    const why = Object.fromEntries(list.map((x) => [x.task.id, x.why ?? x.share]))
+    expect(why).toEqual({ own: 'عاملها لنفسه', peer: 'طلب من زميل', future: 'ميعادها لسه ما جاش', none: 'من غير ميعاد', old: 'محسوبة على نوفمبر 2026', oldDone: 'محسوبة على نوفمبر 2026', late: 0, helped: 1 })
+  })
+  it('offers months from the first record on, and last month in the first week', () => {
+    const d = { tasks: [t('a', { createdAt: '2026-11-05T10:00:00Z' })], attendance: [], ratings: [] }
+    expect(reportMonths(d, 'c', now)).toEqual(['2026-12', '2026-11'])
+    expect(defaultReportMonth(['2027-01', '2026-12'], new Date(2027, 0, 3))).toBe('2026-12')
+    expect(defaultReportMonth(['2026-12', '2026-11'], now)).toBe('2026-12')
   })
 })

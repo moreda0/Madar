@@ -19,6 +19,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5",
+    "write-excel-file": "^4.1.23",
     "zustand": "^5.0.16"
   },
   "devDependencies": {

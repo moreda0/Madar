@@ -25,6 +25,7 @@ import {
   yearAverage,
   yearKpiAchievement,
 } from '../lib/performance'
+import { defaultReportMonth, downloadReport, reportMonths } from '../lib/report'
 import { fmtShortDate, ROLE_LABEL, roleLabel, UNIT_LABEL } from '../lib/utils'
 import { Avatar, Empty, Overlay, Stars } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -289,6 +290,7 @@ function TeamPanel({ company, team, readOnly }: { company: Company; team: Member
       </div>
 
       <div className="card">
+        <ReportButton company={company} team={team} />
         <div className="tbl-wrap">
           <table className="tbl">
             <thead>
@@ -345,6 +347,38 @@ function TeamPanel({ company, team, readOnly }: { company: Company; team: Member
           </div>
         </Overlay>
       )}
+    </div>
+  )
+}
+
+/** The month's Excel file for the people in this table */
+function ReportButton({ company, team }: { company: Company; team: Membership[] }) {
+  const tasks = useStore((s) => s.tasks)
+  const attendance = useStore((s) => s.attendance)
+  const ratings = useStore((s) => s.ratings)
+  const toast = useUI((s) => s.toast)
+  const months = useMemo(() => reportMonths({ tasks, attendance, ratings }, company.id), [tasks, attendance, ratings, company.id])
+  const [picked, setPicked] = useState('')
+  const [busy, setBusy] = useState(false)
+  const month = months.includes(picked) ? picked : defaultReportMonth(months)
+  const download = async () => {
+    setBusy(true)
+    try {
+      await downloadReport(useStore.getState(), company, team, month)
+      toast({ title: `تقرير ${monthLabel(month)} نزل على جهازك`, tone: 'ok' })
+    } catch {
+      toast({ title: 'التقرير ما نزلش', body: 'اتأكد من النت وجرّب تاني', tone: 'warn' })
+    }
+    setBusy(false)
+  }
+  return (
+    <div className="card-head" style={{ flexWrap: 'wrap' }}>
+      <h3>درجات الفريق</h3>
+      <span className="spacer" />
+      <select className="select" style={{ width: 'auto' }} value={month} onChange={(e) => setPicked(e.target.value)} aria-label="شهر التقرير">
+        {months.map((k) => <option key={k} value={k}>{monthLabel(k)}</option>)}
+      </select>
+      <button className="btn" disabled={busy} onClick={download}><Icon name="download" size={18} /> {busy ? 'بيتجهز…' : 'تقرير Excel'}</button>
     </div>
   )
 }
