@@ -1,0 +1,40 @@
+{
+  "name": "madar-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "مدار على سطح المكتب: المهمة الجديدة بتجري فوق أي برنامج مفتوح",
+  "author": "Madar",
+  "main": "main.js",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win nsis --x64",
+    "test": "electron test/smoke.js"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "app.madar.desktop",
+    "productName": "Madar",
+    "files": [
+      "*.js",
+      "overlay.html",
+      "icon.png"
+    ],
+    "electronLanguages": [
+      "ar",
+      "en-US"
+    ],
+    "win": {
+      "icon": "icon.png",
+      "target": "nsis"
+    },
+    "nsis": {
+      "oneClick": true,
+      "perMachine": false,
+      "artifactName": "Madar-Setup-${version}.exe",
+      "shortcutName": "مدار"
+    }
+  }
+}

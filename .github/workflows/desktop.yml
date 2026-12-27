@@ -1,0 +1,27 @@
+name: desktop
+on:
+  push:
+    paths: ['madar-desktop/**', '.github/workflows/desktop.yml']
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: madar-desktop
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm test
+      - run: npm run dist -- --publish never
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Madar-Setup
+          path: |
+            madar-desktop/dist/*.exe
+            madar-desktop/test/out/*.png

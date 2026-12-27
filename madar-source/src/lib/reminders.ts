@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useStore, useUI } from './store'
-import { playRing, ringFor } from './ring'
+import { playRing, ringFor, stopRing } from './ring'
+import { runOnDesktop } from './desktop'
 import { NAG_MS, nagList, nagText, stepDues } from './nag'
 import { pushState } from './push'
 
@@ -108,6 +109,8 @@ export function useReminderEngine() {
     return () => clearInterval(h)
   }, [me, toast])
 
+  useEffect(() => window.madarDesktop?.onHush(stopRing), [])
+
   // surface new notifications for me
   useEffect(() => {
     if (!me) return
@@ -121,6 +124,7 @@ export function useReminderEngine() {
     const unread = fresh.filter((n) => !n.read)
     // one ring per batch, the most urgent kind wins
     if (unread.length) playRing(unread.some((n) => n.kind === 'overdue') ? 'overdue' : unread.some((n) => n.kind === 'assigned') ? 'assigned' : ringFor(unread[0].kind))
+    runOnDesktop(unread, useStore.getState().tasks)
     if (unread.length > 2) {
       // a burst (e.g. first open after a while): one summary instead of a wall of popups
       toast({ title: `عندك ${unread.length} تنبيهات جديدة`, body: unread[0].body, tone: 'warn' })
