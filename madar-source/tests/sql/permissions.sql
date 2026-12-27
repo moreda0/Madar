@@ -184,6 +184,35 @@ select t.as('lead'), t.push('tasks', 'st', t.get('tasks', 'st'), null, true) \g 
 select t.as('emp'), t.push('tasks', 'sp', t.get('tasks', 'sp'), null, true) \g /dev/null
 select t.push('notifications', n.id, n.data, null, true) from records n where n.kind = 'notifications' and n.data ->> 'taskId' in ('st', 'sp') \g /dev/null
 
+-- putting a deadline off. u4 does the work, u2 gave it
+create function pg_temp.off(rid text, days numeric, why text default 'waiting for the supplier', at_ text default null) returns text language sql as $$
+  select t.edit('tasks', rid, jsonb_build_object('dueAt', x.due, 'agreedDue', '2020-01-01T00:00:00Z', 'postpones', coalesce(d -> 'postpones', '[]') || jsonb_build_array(jsonb_build_object(
+    'id', gen_random_uuid(), 'by', 'u5', 'at', '2020-01-01T00:00:00Z', 'okBy', 'u4', 'from', coalesce(at_, d ->> 'dueAt'), 'to', x.due, 'reason', why))))
+  from (select t.get('tasks', rid) d) g, lateral (select to_char(((d ->> 'dueAt')::timestamptz + make_interval(secs => days * 86400)) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') due) x $$;
+create temp table d0 as select to_char(date_trunc('minute', now() + interval '1 day') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') due;
+select t.as('admin'), t.ok('task to put off', t.push('tasks', 'po', '{"id":"po","companyId":"c1","title":"P","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[],"comments":[],"agreedDue":"2030-01-01T00:00:00Z","postpones":[{"id":"x"}]}'::jsonb || jsonb_build_object('dueAt', (select due from d0))) = 'ok');
+select t.ok('nothing put off yet', not t.get('tasks', 'po') ?| array['agreedDue', 'postpones']);
+select t.as('emp'), t.ok('no date without a reason', t.edit('tasks', 'po', '{"dueAt":"2031-01-01T00:00:00Z"}') = 'forbidden' and pg_temp.off('po', 2, '   a  ') = 'postpone-reason');
+select t.ok('not earlier, not past a week', pg_temp.off('po', -0.5) = 'forbidden' and pg_temp.off('po', 0) = 'forbidden' and pg_temp.off('po', 7.1) = 'forbidden');
+select t.ok('not from a date that changed', pg_temp.off('po', 2, 'some reason', '2029-01-01T00:00:00Z') = 'postpone-changed');
+select t.ok('put off once', pg_temp.off('po', 2) = 'ok');
+select t.ok('the server writes who, when and the first date', d ->> 'agreedDue' = (select due from d0) and d #>> '{postpones,0,by}' = 'u4' and not d #> '{postpones,0}' ? 'okBy' and (d #>> '{postpones,0,at}')::timestamptz > now() - interval '1 minute') from t.get('tasks', 'po') d;
+select t.ok('the history stays', t.edit('tasks', 'po', '{"postpones":[]}') = 'ok' and jsonb_array_length(t.get('tasks', 'po') -> 'postpones') = 1);
+select t.ok('nor accepts it himself', t.push('tasks', 'po', d - 'agreedDue', d) = 'ok' and t.get('tasks', 'po') ? 'agreedDue') from t.get('tasks', 'po') d;
+select t.as('peer'), t.ok('a stranger to the task can''t', pg_temp.off('po', 1) is distinct from 'ok');
+select t.as('admin');
+select t.ok('accepting only what was seen', t.push('tasks', 'po', d - 'agreedDue', d) = 'postpone-changed') from t.get('tasks', 'po') d;
+select t.ok('accepted', t.push('tasks', 'po', jsonb_set(d - 'agreedDue', '{postpones,0,okBy}', '"u5"'), d) = 'ok' and t.get('tasks', 'po') #>> '{postpones,0,okBy}' = 'u2' and not t.get('tasks', 'po') ? 'agreedDue') from t.get('tasks', 'po') d;
+create temp table d1 as select t.get('tasks', 'po') ->> 'dueAt' due;
+select t.as('emp'), t.ok('second time counts from the accepted date', pg_temp.off('po', 7) = 'ok' and t.get('tasks', 'po') ->> 'agreedDue' = (select due from d1));
+select t.ok('no third', pg_temp.off('po', 1) = 'postpone-limit');
+select t.as('admin'), t.ok('other edits leave it alone', t.edit('tasks', 'po', '{"title":"P2"}') = 'ok' and t.get('tasks', 'po') ? 'agreedDue');
+select t.ok('a date from the admin settles it', t.edit('tasks', 'po', '{"dueAt":"2030-02-01T00:00:00.000Z"}') = 'ok' and not t.get('tasks', 'po') ? 'agreedDue' and jsonb_array_length(t.get('tasks', 'po') -> 'postpones') = 2);
+select t.as('emp'), t.ok('and gives no new turns', pg_temp.off('po', 1) = 'postpone-limit');
+select t.as('admin'), t.ok('late task', t.push('tasks', 'pl', '{"id":"pl","companyId":"c1","title":"P","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[],"comments":[],"dueAt":"2026-01-01T00:00:00Z"}') = 'ok' and t.push('tasks', 'pd', '{"id":"pd","companyId":"c1","title":"P","creatorId":"u2","assigneeId":"u4","status":"review","subtasks":[],"comments":[],"dueAt":"2090-01-01T00:00:00Z"}') = 'ok');
+select t.as('emp'), t.ok('too late, or handed over', pg_temp.off('pl', 7) = 'postpone-late' and pg_temp.off('pd', 1) = 'forbidden');
+select t.as('admin'), t.push('tasks', x, t.get('tasks', x), null, true) from unnest(array['po', 'pl', 'pd']) x \g /dev/null
+
 -- two people editing one task at once keep both edits
 select t.as('admin'), t.push('tasks', 't2', '{"id":"t2","companyId":"c1","title":"B2","creatorId":"u2","assigneeId":"u5","status":"todo","subtasks":[],"comments":[{"id":"a","userId":"u2","text":"1"}]}',
   '{"id":"t2","companyId":"c1","title":"B","creatorId":"u2","assigneeId":"u5","status":"todo","subtasks":[],"comments":[]}') \g /dev/null

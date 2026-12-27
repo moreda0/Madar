@@ -1,6 +1,6 @@
 import type { CellObject, Feature, FileContent, SheetData } from 'write-excel-file/universal-single-thread'
 import {
-  attendanceMonth, countsIn, deliveredAt, GRADE_LABEL, inMonth, monthKey, monthLabel, monthScore, monthStart, PARTS, shiftMonth, stepsShare, suggestGrade, taskShare,
+  attendanceMonth, countsIn, scoreDue, deliveredAt, GRADE_LABEL, inMonth, monthKey, monthLabel, monthScore, monthStart, PARTS, shiftMonth, stepsShare, suggestGrade, taskShare,
 } from './performance'
 import type { AttendanceRecord, Company, ID, Leave, Membership, MonthlyRating, OrgUnit, Task, User } from './types'
 import { fmtShortDate, PRIORITY_LABEL, roleLabel, STATUS_LABEL } from './utils'
@@ -91,15 +91,16 @@ export function reportTasks(tasks: Task[], userId: ID, companyId: ID, key: strin
       continue
     }
     const at = deliveredAt(t)
-    const over = !!t.dueAt && new Date(t.dueAt) < now
-    const carried = key === monthKey(now) && over && !at && t.dueAt! < monthStart(key).toISOString()
-    if (!inMonth(t.dueAt, key) && !inMonth(at, key) && !(!t.dueAt && !at && inMonth(t.createdAt, key)) && !carried) continue
+    const sd = scoreDue(t)
+    const over = !!sd && new Date(sd) < now
+    const carried = key === monthKey(now) && over && !at && sd! < monthStart(key).toISOString()
+    if (!inMonth(sd, key) && !inMonth(at, key) && !(!sd && !at && inMonth(t.createdAt, key)) && !carried) continue
     const counted = countsIn(t, userId, key, now)
-    const onTime = !!at && !!t.dueAt && Date.parse(at) <= Date.parse(t.dueAt)
+    const onTime = !!at && !!sd && Date.parse(at) <= Date.parse(sd)
     const [result, tone] = ((): [string, keyof typeof TONE] =>
-      !t.dueAt ? [at ? 'اتسلمت، من غير ميعاد' : 'من غير ميعاد', 'quiet'] : at ? (onTime ? ['في الميعاد', 'good'] : ['اتسلمت متأخرة', 'warn']) : over ? ['متأخرة ولسه ما اتسلمتش', 'bad'] : ['لسه في وقتها', 'quiet'])()
+      !sd ? [at ? 'اتسلمت، من غير ميعاد' : 'من غير ميعاد', 'quiet'] : at ? (onTime ? ['في الميعاد', 'good'] : [t.agreedDue && Date.parse(at) <= Date.parse(t.dueAt!) ? 'اتأجلت من غير موافقة' : 'اتسلمت متأخرة', 'warn']) : over ? [t.agreedDue && new Date(t.dueAt!) >= now ? 'فات ميعادها الأصلي واتأجلت' : 'متأخرة ولسه ما اتسلمتش', 'bad'] : ['لسه في وقتها', 'quiet'])()
     const why = counted ? undefined
-      : t.creatorId === userId ? 'عاملها لنفسه' : t.peer ? 'طلب من زميل' : !t.dueAt ? 'من غير ميعاد' : !inMonth(t.dueAt, key) ? `محسوبة على ${monthLabel(monthKey(t.dueAt))}` : 'ميعادها لسه ما جاش'
+      : t.creatorId === userId ? 'عاملها لنفسه' : t.peer ? 'طلب من زميل' : !sd ? 'من غير ميعاد' : !inMonth(sd, key) ? `محسوبة على ${monthLabel(monthKey(sd))}` : 'ميعادها لسه ما جاش'
     out.push({ userId, task: t, steps: false, due: t.dueAt, at, share: counted ? taskShare(t) : null, result, tone, why })
   }
   return out.sort((a, b) => (a.due ?? '9').localeCompare(b.due ?? '9'))
