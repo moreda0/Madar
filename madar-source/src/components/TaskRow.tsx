@@ -2,6 +2,7 @@ import type { Task } from '../lib/types'
 import { useStore, useUI } from '../lib/store'
 import { canWorkOn, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, PRIORITY_COLOR, PRIORITY_LABEL } from '../lib/utils'
+import { moveTask } from '../lib/files'
 import { Avatar } from './ui'
 import { Icon } from './Icon'
 
@@ -10,7 +11,6 @@ export function TaskRow({ task, showCompany = true }: { task: Task; showCompany?
   const users = useUserMap()
   const me = useStore((s) => s.currentUserId)!
   const canWork = useStore((s) => canWorkOn(s, me, task))
-  const updateTask = useStore((s) => s.updateTask)
   const openTask = useUI((s) => s.openTask)
   const company = companies[task.companyId]
   const due = dueLabel(task.dueAt)
@@ -28,7 +28,7 @@ export function TaskRow({ task, showCompany = true }: { task: Task; showCompany?
         disabled={!canWork}
         onClick={(e) => {
           e.stopPropagation()
-          updateTask(task.id, { status: done ? 'todo' : 'done' }, me)
+          void moveTask(task.id, done ? 'todo' : 'done', me)
         }}
       >
         {done && <Icon name="check" size={16} stroke={2.6} />}

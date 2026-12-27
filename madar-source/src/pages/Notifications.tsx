@@ -78,7 +78,7 @@ export function Notifications() {
                   </span>
                   <span className="body">
                     <span style={{ fontWeight: n.read ? 400 : 600, fontSize: 14.5 }}>{n.title}</span>
-                    <span className="soft" style={{ fontSize: 13 }}>{n.body}</span>
+                    <span className="soft" style={{ fontSize: 13, whiteSpace: 'pre-line' }}>{n.body}</span>
                     <span className="meta">
                       <span style={{ color: k.color }}>{k.label}</span>
                       {c && <span style={{ color: ink(c.color) }}>{c.short}</span>}

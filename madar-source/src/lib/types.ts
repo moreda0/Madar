@@ -48,6 +48,8 @@ export interface Company {
   workDays?: number[]
   /** a working day with no check-in and no approved leave counts against the person */
   countAbsence?: boolean
+  /** ready-made steps for work that repeats. Nothing here = the ones Madar comes with (lib/templates.ts) */
+  taskTemplates?: TaskTemplate[]
 }
 
 export interface OrgUnit {
@@ -83,6 +85,16 @@ export interface Subtask {
   peer?: boolean
 }
 
+/** Work that repeats, written once. `days` = working days after the day it is used, nothing = picked when it is used */
+export interface TaskTemplate {
+  id: ID
+  title: string
+  description: string
+  priority: Priority
+  days?: number
+  steps: { id: ID; title: string; assigneeId?: ID; days?: number }[]
+}
+
 export interface Comment {
   id: ID
   userId: ID
@@ -111,6 +123,8 @@ export interface Task {
   rating?: number // 1..5 quality rating given when the task is done
   ratedBy?: ID
   meetingId?: ID // came out of a meeting's minutes
+  /** can't be handed in or closed until whoever does it puts a photo on it (supabase/files.sql) */
+  needsPhoto?: boolean
   /** asked for by a colleague who doesn't lead this person: stays out of the score. The server decides it */
   peer?: boolean
 }

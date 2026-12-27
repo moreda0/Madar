@@ -8,6 +8,8 @@ import { canChangeStep, canTickStep } from '../lib/steps'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { TaskFiles } from './TaskFiles'
+import { moveTask, photoMissing } from '../lib/files'
+import { toTemplate } from '../lib/templates'
 import { taskMessage, waLink, waNumber } from '../lib/whatsapp'
 
 export function TaskDrawer() {
@@ -52,7 +54,9 @@ export function TaskDrawer() {
           initial={task}
           submitLabel="احفظ"
           onCancel={() => setEditing(false)}
-          onSubmit={(t) => {
+          onSubmit={async (t) => {
+            const why = await photoMissing({ ...task, needsPhoto: t.needsPhoto }, t.status)
+            if (why) return toast({ title: 'المهمة دي لازم صورة', body: why, tone: 'warn' })
             updateTask(task.id, t, me)
             setEditing(false)
             toast({ title: 'اتحفظت التعديلات', tone: 'ok' })
@@ -86,7 +90,7 @@ export function TaskDrawer() {
 
         <div className="seg" role="group" aria-label="الحالة" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
           {STATUS_ORDER.map((s) => (
-            <button key={s} className={task.status === s ? 'on' : ''} aria-pressed={task.status === s} disabled={!canWork} onClick={() => updateTask(task.id, { status: s }, me)}>
+            <button key={s} className={task.status === s ? 'on' : ''} aria-pressed={task.status === s} disabled={!canWork} onClick={() => moveTask(task.id, s, me)}>
               {s === 'done' && <Icon name="check" size={14} />}
               {STATUS_LABEL[s]}
             </button>
@@ -182,7 +186,7 @@ export function TaskDrawer() {
           </div>
         </section>
 
-        <TaskFiles key={task.id} taskId={task.id} />
+        <TaskFiles key={task.id} task={task} />
 
         <section className="stack">
           <h3>التعليقات</h3>
@@ -212,6 +216,12 @@ export function TaskDrawer() {
             <button className="btn primary" disabled={!comment.trim()}>ابعت</button>
           </form>}
         </section>
+
+        {role === 'admin' && company && task.subtasks.length > 0 && (
+          <button className="btn ghost" style={{ alignSelf: 'flex-start' }} onClick={() => { close(); useUI.getState().openTemplates({ companyId: company.id, draft: toTemplate(task, company) }) }}>
+            <Icon name="review" size={18} />{' احفظ خطواتها كقالب'}
+          </button>
+        )}
 
         {canDelete && (
           <button

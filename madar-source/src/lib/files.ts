@@ -1,11 +1,14 @@
 // Files on tasks (supabase/functions/madar-files). They live in the company's Odoo; only the list is on Madar's server.
+import { useEffect, useState } from 'react'
+import { useStore, useUI } from './store'
 import { getClient, useSync } from './sync'
+import type { ID, Task, TaskStatus } from './types'
 
 export const MAX_FILE = 20 * 1024 * 1024 // same as MAX in the function
 
 export interface TaskFile { id: string; name: string; mime: string; size: number; userId: string; at: string; canDelete: boolean }
 /** on = this company's Odoo is linked. The server works out the rest for whoever asks */
-export interface TaskFiles { on: boolean; canAdd: boolean; files: TaskFile[] }
+export interface TaskFiles { on: boolean; canAdd: boolean; proof: boolean; files: TaskFile[] }
 export interface FileStore { companyId: string; url: string; db: string; login: string; keyAt: string; lastError: { at: string; error: string } | null }
 
 export const FILE_ERRORS: Record<string, string> = {
@@ -62,4 +65,37 @@ export const canShow = (mime: string) => ['image/png', 'image/jpeg', 'image/webp
 
 export function fmtSize(n: number): string {
   return n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} ك.ب` : `${(n / 1024 / 1024).toFixed(1).replace('.0', '')} ميجا`
+}
+
+/** Handing in or closing a task that needs a photo waits for the photo. The server checks again (private.need_photo) */
+export async function photoMissing(t: Task, status?: TaskStatus): Promise<string | null> {
+  if (!t.needsPhoto || status === t.status || (status !== 'review' && status !== 'done') || !useSync.getState().email) return null
+  const r = await taskFiles(t.id)
+  if (!r) return 'محتاجين نت عشان نتأكد إن الصورة اترفعت. جرب تاني كمان شوية.'
+  return r.on && !r.proof ? 'ارفع صورة تثبت التنفيذ من "المرفقات" الأول، وبعدين سلّمها.' : null
+}
+
+/** Moves a task, or opens it and says why it can't move yet. Resolves to whether it moved */
+export async function moveTask(id: ID, status: TaskStatus, me: ID): Promise<boolean> {
+  const t = useStore.getState().tasks.find((x) => x.id === id)
+  if (!t) return false
+  const why = await photoMissing(t, status)
+  if (why) {
+    useUI.getState().openTask(id)
+    useUI.getState().toast({ title: 'المهمة دي لازم صورة', body: why, tone: 'warn' })
+    return false
+  }
+  useStore.getState().updateTask(id, { status }, me)
+  return true
+}
+
+/** May this company's tasks ask for a photo? Only once its Odoo is linked */
+export function useHasFiles(companyId: ID): boolean {
+  const [on, setOn] = useState<ID[]>([])
+  useEffect(() => {
+    let off = false
+    if (useSync.getState().email) getClient()?.rpc('file_companies').then(({ data }) => { if (!off && data) setOn(data as ID[]) })
+    return () => { off = true }
+  }, [])
+  return on.includes(companyId)
 }

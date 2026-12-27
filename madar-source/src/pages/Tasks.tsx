@@ -8,6 +8,7 @@ import { isMine } from '../lib/steps'
 import { TaskRow } from '../components/TaskRow'
 import { Avatar, Empty } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { moveTask } from '../lib/files'
 
 type View = 'list' | 'kanban' | 'calendar'
 
@@ -38,6 +39,7 @@ export function Tasks() {
           <button className={view === 'kanban' ? 'on' : ''} aria-pressed={view === 'kanban'} onClick={() => setView('kanban')}><Icon name="board" size={16} /> كانبان</button>
           <button className={view === 'calendar' ? 'on' : ''} aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}><Icon name="calendar" size={16} /> تقويم</button>
         </div>
+        <button className="btn sm" onClick={() => useUI.getState().openTemplates({})}><Icon name="review" size={16} /> قوالب</button>
         <span className="spacer" />
         <div className="row wrap" style={{ gap: 8 }}>
           <div style={{ position: 'relative' }}>
@@ -86,7 +88,6 @@ function ListView({ tasks, showDone, setShowDone }: { tasks: Task[]; showDone: b
 
 function KanbanView({ tasks }: { tasks: Task[] }) {
   const me = useStore((s) => s.currentUserId)!
-  const updateTask = useStore((s) => s.updateTask)
   const units = useStore((s) => s.units)
   const memberships = useStore((s) => s.memberships)
   const canWork = (t?: Task) => !!t && canWorkOn({ units, memberships }, me, t)
@@ -111,7 +112,7 @@ function KanbanView({ tasks }: { tasks: Task[] }) {
             onDrop={(e) => {
               e.preventDefault()
               const id = e.dataTransfer.getData('text/plain') || dragId
-              if (id && canWork(tasks.find((t) => t.id === id))) updateTask(id, { status: st }, me)
+              if (id && canWork(tasks.find((t) => t.id === id))) void moveTask(id, st, me)
               setDragId(null)
               setOver(null)
             }}

@@ -8,12 +8,16 @@ import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '..
 import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
+import { dailyText, dayEnded } from '../../src/lib/daily'
 import { did } from '../../src/lib/words'
 import { canTickStep } from '../../src/lib/steps'
+import { cleanTemplate, dueIn, fromTemplate, moveSteps, STARTERS, templatesOf, toTemplate, workDaysBetween } from '../../src/lib/templates'
 import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
+import { buildReport, defaultReportMonth, reportMonths, reportTasks } from '../../src/lib/report'
+import { buildSeed } from '../../src/lib/seed'
 import { emptyData, useStore } from '../../src/lib/store'
 import type { AttendanceRecord, Company, Kpi, Membership, OrgUnit, Task, User } from '../../src/lib/types'
 
@@ -146,6 +150,10 @@ describe('assistant', () => {
   const d: AssistantData = { me: 'emp', users: [{ id: 'emp', name: 'سلمى', initials: 'س' }], companies: [day], units, memberships, tasks: [], attendance: [], ratings: [] }
   it('"سجلي حضور" opens attendance', () => { for (const q of ['سجلي حضور', 'سجل حضوري', 'عاوزة اسجل حضور']) expect(localAssistant(q, d, now).actions?.[0]).toMatchObject({ type: 'open', path: '/attendance' }) })
   it('still creates tasks', () => expect(localAssistant('ضيفي مراجعة العقد بكرة الساعة 3', d, now).actions?.[0]).toMatchObject({ type: 'create_task', title: 'مراجعة العقد' }))
+  it('gives a task to nobody unless a person was named, or it is about the one asking', () => {
+    const who = (q: string) => (localAssistant(q, d, now).actions![0] as { assigneeId?: string }).assigneeId
+    expect([who('ضيف مراجعة العقد بكرة الساعة 3'), who('فكرني اكلم المورد بكرة'), who('ضيف ليا مراجعة العقد بكرة')]).toEqual([undefined, 'emp', 'emp'])
+  })
   it('knows a question that needs thinking', () => { expect(isComplex('ليه درجتي نزلت الشهر ده؟')).toBe(true); expect(isComplex('ملخص النهارده')).toBe(false) })
 })
 
@@ -331,5 +339,171 @@ describe('a reminder of open tasks every 10 minutes', () => {
   it('the server has the same rules', () => {
     const part = (f: string) => /\/\/ --- nag:start\n[^]*\/\/ --- nag:end\n/.exec(readFileSync(new URL(f, import.meta.url), 'utf8'))![0]
     expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/nag.ts'))
+  })
+})
+
+describe('the end-of-day summary', () => {
+  const at = (iso: string) => Date.parse(iso)
+  const ends = (iso: string, c = day, leaves: Parameters<typeof dayEnded>[1] = []) => {
+    const d = dayEnded(c, leaves, at(iso))
+    return d && [d.from, d.to].map((x) => new Date(x).toISOString().slice(0, 16))
+  }
+  it('comes when the working day ends, and covers everything since the one before', () => {
+    expect(ends('2026-12-22T14:59:30Z')).toBeNull() // Tuesday, a moment before 17:00 in Cairo
+    expect(ends('2026-12-22T15:00:20Z')).toEqual(['2026-12-21T15:00', '2026-12-22T15:00'])
+    expect(ends('2026-12-22T16:59:00Z')).toEqual(['2026-12-21T15:00', '2026-12-22T15:00']) // the server was down
+    expect(ends('2026-12-22T17:00:00Z')).toBeNull()
+    expect(ends('2026-12-27T15:00:00Z')).toEqual(['2026-12-24T15:00', '2026-12-27T15:00']) // Sunday goes back to Thursday
+  })
+  it('not on days off and holidays', () => {
+    expect(ends('2026-12-25T15:00:00Z')).toBeNull() // Friday
+    const off = { from: '2026-12-21T22:00:00Z', to: '2026-12-22T22:00:00Z' }
+    expect(ends('2026-12-22T15:00:00Z', day, [off])).toBeNull()
+    expect(ends('2026-12-22T15:00:00Z', day, [{ ...off, userId: 'emp' }])).not.toBeNull() // one person's leave
+    expect(ends('2026-12-23T15:00:00Z', day, [off])![0]).toBe('2026-12-21T15:00')
+  })
+  it('a night shift belongs to the day it started on', () => {
+    expect(ends('2026-12-25T04:00:00Z', night)).toEqual(['2026-12-24T04:00', '2026-12-25T04:00']) // Thursday's, over on Friday morning
+    expect(ends('2026-12-27T04:00:00Z', night)).toBeNull() // Saturday's
+  })
+
+  const users = [{ id: 'emp', name: 'أحمد علي حسن' }, { id: 'other', name: 'منة الله الجنتيري' }, { id: 'mgr', name: 'منة الله البرعي' }]
+  const span = { from: at('2026-12-21T15:00:00Z'), to: at('2026-12-22T15:00:00Z') }
+  const text = (tasks: Task[]) => dailyText({ tasks, users }, { ...day, short: 'انرجي' }, span)
+  const today = '2026-12-22T10:00:00Z', past = '2026-12-20T10:00:00Z'
+  it('says what was finished, what is late, and who has too much', () => {
+    const got = text([
+      task({ status: 'done', completedAt: today }),
+      task({ status: 'done', completedAt: today }),
+      task({ status: 'review', submittedAt: today, assigneeId: 'other' }),
+      task({ status: 'done', submittedAt: past, completedAt: today }), // handed in, and counted, on an earlier day
+      task({ title: 'تقرير', dueAt: past, assigneeId: 'other' }),
+      task({ title: 'جرد', dueAt: '2026-12-19T10:00:00Z', assigneeId: undefined }),
+      task({ title: 'آخر اليوم', dueAt: '2026-12-22T15:00:00Z' }), // due at closing time: not late yet
+      ...[1, 2, 3, 4].map(() => task({})),
+      task({ companyId: 'd', dueAt: past }),
+    ])!
+    expect(got.title).toBe('ملخص النهارده في انرجي')
+    expect(got.body.split('\n')).toEqual([
+      'خلص 3 مهام: أحمد علي (2)، منة الله الجنتيري (1). مستني مراجعة: 1',
+      'متأخر مهمتين: جرد (من غير مسؤول)، تقرير (منة الله الجنتيري)',
+      'عليه ضغط: أحمد علي (5 مفتوحة)',
+    ])
+  })
+  it('counts late steps, on whoever has them', () => {
+    const late = task({ title: 'م', dueAt: '2026-12-30T10:00:00Z', subtasks: [{ id: '1', title: 'خ', done: false, assigneeId: 'mgr', dueAt: past }] })
+    expect(text([late])!.body.split('\n')[1]).toBe('متأخر مهمة واحدة: خ (م) (منة الله البرعي)')
+    expect(text([late, late, late])!.body.split('\n')[2]).toBe('عليه ضغط: منة الله البرعي (3 مفتوحة، 3 متأخرة)')
+    expect(text([{ ...late, dueAt: past }])!.body.split('\n')[1]).toBe('متأخر مهمة واحدة: م (أحمد علي)') // the task says it already
+  })
+  it('a quiet day is said, no work at all is not', () => {
+    expect(text([task({})])!.body).toBe('خلص: مفيش مهام خلصت\nمتأخر: مفيش\nعليه ضغط: محدش')
+    expect(text([])).toBeNull()
+  })
+  it('the server has the same rules', () => {
+    const part = (f: string) => /\/\/ --- daily:start\n[^]*\/\/ --- daily:end\n/.exec(readFileSync(new URL(f, import.meta.url), 'utf8'))![0]
+    expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/daily.ts'))
+  })
+})
+
+describe('task templates', () => {
+  const c = { id: 'c', name: 'c', short: 'c', color: '', workStart: '09:00', workEnd: '17:00', graceMinutes: 0, strictGeofence: false } // Sunday to Thursday, Cairo
+  const wed = new Date('2026-12-30T08:00:00Z') // Wednesday, 10:00 in Cairo
+  const tpl = { id: 'x', title: 'T', description: 'd', priority: 'high' as const, days: 3, steps: [{ id: '1', title: 'one', days: 0 }, { id: '2', title: 'two', days: 2, assigneeId: 'b' }, { id: '3', title: 'three' }] }
+  it('counts working days, to the end of the day', () => {
+    expect([0, 1, 2, 5].map((n) => dueIn(c, n, wed))).toEqual(['2026-12-30T15:00:00.000Z', '2026-12-31T15:00:00.000Z', '2027-01-03T15:00:00.000Z', '2027-01-06T15:00:00.000Z'])
+    expect(dueIn(c, 0, new Date('2026-12-31T16:00:00Z'))).toBe('2027-01-03T15:00:00.000Z') // Thursday evening
+    expect(dueIn({ ...c, workDays: [6] }, 1, wed)).toBe('2027-01-02T15:00:00.000Z')
+    for (const n of [0, 1, 4, 9]) expect(workDaysBetween(c, wed.toISOString(), dueIn(c, n, wed))).toBe(n)
+  })
+  it('fills the task, and drops an owner this person cannot give work to', () => {
+    const { fields } = fromTemplate(tpl, c, ['b'], undefined, wed)
+    expect(fields.dueAt).toBe(dueIn(c, 3, wed))
+    expect(fields.subtasks.map((x) => [x.title, x.dueAt, x.assigneeId])).toEqual([['one', dueIn(c, 0, wed), undefined], ['two', dueIn(c, 2, wed), 'b'], ['three', undefined, undefined]])
+    expect(fromTemplate(tpl, c, [], undefined, wed).fields.subtasks.some((x) => x.assigneeId)).toBe(false)
+  })
+  it('steps follow the deadline, never past it, and hand-set ones stay', () => {
+    const { fields, plan } = fromTemplate(tpl, c, [], undefined, wed)
+    const day = (n: number) => new Date(Date.parse(fields.dueAt!) + n * 864e5).toISOString()
+    const later = moveSteps(plan, fields.subtasks, fields.dueAt, day(7))
+    expect(Date.parse(later[1].dueAt!) - Date.parse(fields.subtasks[1].dueAt!)).toBe(7 * 864e5)
+    const early = moveSteps(plan, later, day(7), day(-4))
+    expect(early.map((x) => x.dueAt)).toEqual([fields.subtasks[0].dueAt, day(-4), undefined])
+    expect(moveSteps(plan, moveSteps(plan, early, day(-4), undefined), undefined, fields.dueAt)).toEqual(fields.subtasks)
+    const mine = fields.subtasks.map((x, i) => (i ? x : { ...x, dueAt: day(-1) }))
+    expect(moveSteps(plan, mine, fields.dueAt, day(7))[0].dueAt).toBe(day(-1))
+    expect(fromTemplate(tpl, c, [], day(-4), wed).fields.subtasks[1].dueAt).toBe(day(-4))
+  })
+  it('a company starts with the ready ones, and keeps its own list after the first change', () => {
+    useStore.setState({ ...emptyData(), companies: [c] })
+    const list = () => templatesOf(useStore.getState().companies[0])
+    expect(list()).toBe(STARTERS)
+    useStore.getState().removeTemplate('c', STARTERS[0].id)
+    useStore.getState().saveTemplate('c', tpl)
+    useStore.getState().saveTemplate('c', { ...tpl, title: 'T2' })
+    expect(list().map((x) => x.title)).toEqual([...STARTERS.slice(1).map((x) => x.title), 'T2'])
+    for (const x of list()) useStore.getState().removeTemplate('c', x.id)
+    expect(list()).toEqual([])
+  })
+  it('a task becomes a template, and a template never has a step after its end', () => {
+    const { fields } = fromTemplate(tpl, c, ['b'], undefined, wed)
+    const back = toTemplate({ ...fields, id: 't', companyId: 'c', status: 'done', creatorId: 'a', remindBefore: 0, comments: [], createdAt: wed.toISOString() }, c)
+    expect([back.days, back.steps.map((x) => [x.title, x.days, x.assigneeId])]).toEqual([3, [['one', 0, undefined], ['two', 2, 'b'], ['three', undefined, undefined]]])
+    const clean = cleanTemplate({ ...tpl, days: 1, steps: [...tpl.steps, { id: '4', title: ' ' }] })
+    expect([clean.days, clean.steps.length]).toEqual([2, 3])
+    expect(cleanTemplate({ ...tpl, days: undefined }).days).toBe(2) // steps with dates need an end after them
+    for (const x of STARTERS) expect(cleanTemplate(x)).toEqual(x)
+  })
+})
+
+describe('monthly Excel report', () => {
+  const values = (sheet: { data: unknown[][] }) => sheet.data.map((r) => r.map((c) => (c && typeof c === 'object' && 'value' in c ? (c as { value: unknown }).value : c)))
+  const rowOf = (sheet: { data: unknown[][] }, name: string) => values(sheet).find((r) => r[0] === name)!
+  it('says what the Performance screen says, for everyone and every month', () => {
+    const d = buildSeed(), now = new Date()
+    for (const c of d.companies) {
+      const team = watchedBy(d, 'u_ayman', c.id)
+      for (const key of reportMonths(d, c.id, now)) {
+        const [summary, tasks] = buildReport(d, c, team, key, now)
+        const head = values(summary).find((r) => r[0] === 'الموظف')!
+        for (const m of team) {
+          const s = monthScore(d, m.userId, c.id, key, now)
+          const row = rowOf(summary, d.users.find((u) => u.id === m.userId)!.name)
+          expect(row[head.indexOf('الدرجة من 100')]).toBe(s.score ?? '—')
+          s.parts.forEach((p) => expect(row[head.findIndex((h) => String(h).startsWith(p.label))]).toBe(p.value ?? '—'))
+          // the tasks sheet adds up to the delivery part
+          const shares = reportTasks(d.tasks, m.userId, c.id, key, now).flatMap((t) => (t.share === null ? [] : [t.share]))
+          const delivery = s.parts.find((p) => p.key === 'delivery')!.value
+          if (delivery === null) expect(shares).toEqual([])
+          else expect(shares.reduce((a, b) => a + b, 0) / shares.length).toBeCloseTo(delivery)
+        }
+        expect(tasks.data.length).toBeGreaterThan(3)
+      }
+    }
+  })
+  const now = new Date('2026-12-27T12:00:00Z')
+  const t = (id: string, p: Partial<Task>): Task => ({ id, companyId: 'c', title: id, description: '', status: 'todo', priority: 'medium', assigneeId: 'emp', creatorId: 'boss', remindBefore: 0, subtasks: [], comments: [], createdAt: '2026-12-01T08:00:00Z', ...p })
+  const base = { users: [{ id: 'emp', name: 'موظف', initials: '' }], units: [], companies: [day], attendance: [], ratings: [], leaves: [] }
+  const team: Membership[] = [{ userId: 'emp', companyId: 'c', role: 'employee' }]
+  it('nobody without attendance looks absent', () => {
+    const at = buildReport({ ...base, tasks: [] }, { ...day, countAbsence: true }, team, '2026-12', now)[2]
+    expect(rowOf(at, 'موظف')).toEqual(['موظف', 'مفيش حضور متسجل', '—', '—', '—', '—', '—'])
+    expect(values(buildReport({ ...base, tasks: [] }, day, team, '2026-12', now)[2]).find((r) => r[0] === 'الموظف')).not.toContain('غياب')
+  })
+  it('says why a task is out of the score, and carries late ones from before', () => {
+    const list = reportTasks([
+      t('own', { creatorId: 'emp', dueAt: '2026-12-10T10:00:00Z' }), t('peer', { peer: true, dueAt: '2026-12-10T10:00:00Z' }), t('future', { dueAt: '2026-12-30T10:00:00Z' }), t('none', {}),
+      t('old', { dueAt: '2026-11-10T10:00:00Z' }), t('oldDone', { dueAt: '2026-11-10T10:00:00Z', status: 'done', completedAt: '2026-12-02T10:00:00Z' }), t('late', { dueAt: '2026-12-10T10:00:00Z' }),
+      t('gone', { dueAt: '2026-11-10T10:00:00Z', status: 'done', completedAt: '2026-11-09T10:00:00Z' }),
+      t('helped', { assigneeId: 'other', dueAt: '2026-12-10T10:00:00Z', subtasks: [{ id: 's', title: 's', done: true, doneAt: '2026-12-09T10:00:00Z', assigneeId: 'emp' }] }),
+    ], 'emp', 'c', '2026-12', now)
+    const why = Object.fromEntries(list.map((x) => [x.task.id, x.why ?? x.share]))
+    expect(why).toEqual({ own: 'عاملها لنفسه', peer: 'طلب من زميل', future: 'ميعادها لسه ما جاش', none: 'من غير ميعاد', old: 'محسوبة على نوفمبر 2026', oldDone: 'محسوبة على نوفمبر 2026', late: 0, helped: 1 })
+  })
+  it('offers months from the first record on, and last month in the first week', () => {
+    const d = { tasks: [t('a', { createdAt: '2026-11-05T10:00:00Z' })], attendance: [], ratings: [] }
+    expect(reportMonths(d, 'c', now)).toEqual(['2026-12', '2026-11'])
+    expect(defaultReportMonth(['2027-01', '2026-12'], new Date(2027, 0, 3))).toBe('2026-12')
+    expect(defaultReportMonth(['2026-12', '2026-11'], now)).toBe('2026-12')
   })
 })

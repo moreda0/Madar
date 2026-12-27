@@ -144,7 +144,7 @@ export function Toasts() {
           </span>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontWeight: 600, fontSize: 14 }}>{t.title}</div>
-            {t.body && <div className="soft" style={{ fontSize: 13 }}>{t.body}</div>}
+            {t.body && <div className="soft" style={{ fontSize: 13, whiteSpace: 'pre-line' }}>{t.body}</div>}
           </div>
           <button className="btn ghost icon sm" onClick={() => dismiss(t.id)} aria-label="إغلاق">
             <Icon name="close" size={16} />

@@ -12,8 +12,8 @@ type NagLeave = Pick<Leave, 'userId' | 'companyId' | 'from' | 'to' | 'status'>
 // --- nag:start
 export const NAG_MS = 10 * 60e3
 
-/** is it a working hour of a working day there, on the company's own clock */
-export function atWork(c: NagCompany, now: number): boolean {
+/** the company's own clock: minutes since midnight, its working hours and days, and today (0 = Sunday) */
+export function clockOf(c: NagCompany, now: number) {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', { timeZone: c.tz || 'Africa/Cairo', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
       .formatToParts(new Date(now)).map((x) => [x.type, x.value]),
@@ -21,10 +21,15 @@ export function atWork(c: NagCompany, now: number): boolean {
   const mins = (s: string | undefined, d: number) => { const m = /^(\d{1,2}):(\d{2})/.exec(s ?? ''); return m ? +m[1] * 60 + +m[2] : d }
   const start = mins(c.workStart, 540), end = mins(c.workEnd, 1020), at = +p.hour * 60 + +p.minute
   const night = end <= start
-  let day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday)
-  if (night && at < end) day = (day + 6) % 7 // after midnight it is still yesterday's shift
-  const days = c.workDays?.length ? c.workDays : [0, 1, 2, 3, 4]
-  return days.includes(day) && (night ? at >= start || at < end : at >= start && at < end)
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday)
+  return { start, end, at, night, day, days: c.workDays?.length ? c.workDays : [0, 1, 2, 3, 4] }
+}
+
+/** is it a working hour of a working day there, on the company's own clock */
+export function atWork(c: NagCompany, now: number): boolean {
+  const { start, end, at, night, day, days } = clockOf(c, now)
+  const shift = night && at < end ? (day + 6) % 7 : day // after midnight it is still yesterday's shift
+  return days.includes(shift) && (night ? at >= start || at < end : at >= start && at < end)
 }
 
 /** steps with a deadline or an owner of their own, still open: whose they are, and when they are due */

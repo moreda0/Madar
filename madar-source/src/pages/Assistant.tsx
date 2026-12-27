@@ -9,6 +9,7 @@ import { PRIORITY_LABEL, STATUS_LABEL, uid } from '../lib/utils'
 import type { Priority, TaskStatus } from '../lib/types'
 import { TaskRow } from '../components/TaskRow'
 import { Icon } from '../components/Icon'
+import { moveTask } from '../lib/files'
 
 const STARTERS = ['ملخص النهارده', 'إيه المتأخر عليا؟', 'مين متأخر في الفريق؟', 'ضيف مهمة بكرة الساعة 3', 'درجة التزامي', 'عندي إيه الأسبوع ده؟']
 
@@ -27,7 +28,7 @@ function cleanActions(rows: Record<string, string | null>[], d: AssistantData): 
   for (const r of rows) {
     if (r.type === 'create_task' && r.title && d.companies.some((c) => c.id === r.companyId)) {
       const due = r.dueAt && !isNaN(Date.parse(r.dueAt)) ? new Date(r.dueAt).toISOString() : undefined
-      out.push({ type: 'create_task', title: r.title, companyId: r.companyId!, dueAt: due, priority: (['low', 'medium', 'high', 'urgent'].includes(r.priority ?? '') ? r.priority : 'medium') as Priority, assigneeId: assignableUsers(d, d.me, r.companyId!).some((u) => u.id === r.assigneeId) ? r.assigneeId! : d.me })
+      out.push({ type: 'create_task', title: r.title, companyId: r.companyId!, dueAt: due, priority: (['low', 'medium', 'high', 'urgent'].includes(r.priority ?? '') ? r.priority : 'medium') as Priority, assigneeId: assignableUsers(d, d.me, r.companyId!).some((u) => u.id === r.assigneeId) ? r.assigneeId! : undefined })
     } else if (r.type === 'set_status' && d.tasks.some((t) => t.id === r.taskId) && ['todo', 'doing', 'review', 'done'].includes(r.status ?? '')) {
       out.push({ type: 'set_status', taskId: r.taskId!, status: r.status as TaskStatus })
     } else if (r.type === 'open' && r.path && /^\/[a-z]*$/.test(r.path)) {
@@ -46,7 +47,6 @@ export function Assistant() {
   const users = useStore((s) => s.users)
   const companies = useStore((s) => s.companies)
   const addTask = useStore((s) => s.addTask)
-  const updateTask = useStore((s) => s.updateTask)
   const me = useStore((s) => s.currentUserId)!
   const openNewTask = useUI((s) => s.openNewTask)
   const toast = useUI((s) => s.toast)
@@ -87,14 +87,16 @@ export function Assistant() {
     add({ id: uid('m_'), role: 'assistant', ...local, at: new Date().toISOString() })
   }
 
-  const run = (m: Msg, a: AssistantAction, i: number) => {
+  const openInForm = (a: Extract<AssistantAction, { type: 'create_task' }>) => openNewTask({ companyId: a.companyId, title: a.title, dueAt: a.dueAt, priority: a.priority, assigneeId: a.assigneeId })
+  const run = async (m: Msg, a: AssistantAction, i: number) => {
     if (a.type === 'open') { nav(a.path); return }
-    if (a.type === 'create_task') {
+    if (a.type === 'create_task' && !a.assigneeId) openInForm(a) // nobody named: they pick the person there
+    else if (a.type === 'create_task') {
       addTask({ companyId: a.companyId, title: a.title, description: '', status: 'todo', priority: a.priority, assigneeId: a.assigneeId, creatorId: me, dueAt: a.dueAt, remindBefore: 30, subtasks: [] }, me)
       toast({ title: 'اتضافت المهمة', body: a.title, tone: 'ok' })
     }
     if (a.type === 'set_status') {
-      updateTask(a.taskId, { status: a.status }, me)
+      if (!(await moveTask(a.taskId, a.status, me))) return
       toast({ title: a.status === 'done' ? 'برافو! اتعلمت خلصت' : `بقت ${STATUS_LABEL[a.status]}`, tone: 'ok' })
     }
     patch(m.id, { done: [...(m.done ?? []), i] })
@@ -123,7 +125,7 @@ export function Assistant() {
   const actionLabel = (a: AssistantAction) => {
     if (a.type === 'create_task') {
       const who = users.find((u) => u.id === a.assigneeId)
-      return `${a.title} · ${who?.id === me ? 'ليك' : who?.name ?? ''} · ${companies.find((c) => c.id === a.companyId)?.short ?? ''}${a.dueAt ? ` · ${whenLabel(new Date(a.dueAt))}` : ''}${a.priority !== 'medium' ? ` · ${PRIORITY_LABEL[a.priority]}` : ''}`
+      return `${a.title} · ${who?.id === me ? 'ليك' : who?.name ?? 'من غير مسؤول'} · ${companies.find((c) => c.id === a.companyId)?.short ?? ''}${a.dueAt ? ` · ${whenLabel(new Date(a.dueAt))}` : ''}${a.priority !== 'medium' ? ` · ${PRIORITY_LABEL[a.priority]}` : ''}`
     }
     if (a.type === 'set_status') return `${tasks.find((t) => t.id === a.taskId)?.title ?? ''} ← ${STATUS_LABEL[a.status]}`
     return a.label
@@ -183,10 +185,10 @@ export function Assistant() {
                         ) : (
                           <div className="row" style={{ gap: 6 }}>
                             <button className="btn primary sm" onClick={() => run(m, a, i)}>
-                              {a.type === 'create_task' ? 'أضيفها' : a.type === 'set_status' ? 'أيوه' : a.label}
+                              {a.type === 'create_task' ? (a.assigneeId ? 'أضيفها' : 'اختار المسؤول') : a.type === 'set_status' ? 'أيوه' : a.label}
                             </button>
-                            {a.type === 'create_task' && (
-                              <button className="btn ghost sm" onClick={() => { openNewTask({ companyId: a.companyId, title: a.title, dueAt: a.dueAt, priority: a.priority, assigneeId: a.assigneeId }); patch(m.id, { done: [...(m.done ?? []), i] }) }}>عدّل الأول</button>
+                            {a.type === 'create_task' && a.assigneeId && (
+                              <button className="btn ghost sm" onClick={() => { openInForm(a); patch(m.id, { done: [...(m.done ?? []), i] }) }}>عدّل الأول</button>
                             )}
                           </div>
                         )}

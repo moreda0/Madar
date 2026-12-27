@@ -9,6 +9,7 @@ import type { AttendanceRecord, CheckMethod, Company } from '../lib/types'
 import { fmtDay, fmtDuration, fmtShortDate, fmtTime, fromLocalInput, haversine, isToday, minutesBetween, toLocalInput } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { moveTask } from '../lib/files'
 import { LeavesCard } from '../components/Leaves'
 
 const METHOD_LABEL: Record<CheckMethod, string> = { qr: 'كود', gps: 'موقع', manual: 'يدوي', odoo: 'أودو' }
@@ -32,7 +33,6 @@ export function Attendance() {
   const tasks = useStore((s) => s.tasks)
   const checkIn = useStore((s) => s.checkIn)
   const checkOut = useStore((s) => s.checkOut)
-  const updateTask = useStore((s) => s.updateTask)
   const toast = useUI((s) => s.toast)
   const filter = useUI((s) => s.companyFilter)
   const companies = useMyCompanies()
@@ -209,7 +209,7 @@ export function Attendance() {
           {open && plannedTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>ما اخترتش مهام مع الحضور</span>}
           {open && plannedTasks.map((t) => (
             <div key={t.id} className="row">
-              <button className={`check ${t.status === 'done' ? 'on' : ''}`} aria-pressed={t.status === 'done'} aria-label={t.title} onClick={() => updateTask(t.id, { status: t.status === 'done' ? 'doing' : 'done' }, me)}>
+              <button className={`check ${t.status === 'done' ? 'on' : ''}`} aria-pressed={t.status === 'done'} aria-label={t.title} onClick={() => moveTask(t.id, t.status === 'done' ? 'doing' : 'done', me)}>
                 {t.status === 'done' && <Icon name="check" size={15} stroke={2.6} />}
               </button>
               <span style={{ flex: 1, textDecoration: t.status === 'done' ? 'line-through' : 'none', color: t.status === 'done' ? 'var(--muted)' : undefined }}>{t.title}</span>

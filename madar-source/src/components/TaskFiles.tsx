@@ -1,13 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { ask, useUI } from '../lib/store'
 import { useUserMap } from '../lib/access'
+import type { Task } from '../lib/types'
 import { addFile, canShow, fmtSize, getFile, removeFile, taskFiles, type TaskFile, type TaskFiles as Files } from '../lib/files'
 import { fmtDay } from '../lib/utils'
 import { Overlay } from './ui'
 import { Icon } from './Icon'
 
 /** A task's files. Nothing shows until the company's Odoo is linked */
-export function TaskFiles({ taskId }: { taskId: string }) {
+export function TaskFiles({ task }: { task: Task }) {
+  const taskId = task.id
   const users = useUserMap()
   const toast = useUI((s) => s.toast)
   const [list, setList] = useState<Files | null>(null)
@@ -15,6 +17,7 @@ export function TaskFiles({ taskId }: { taskId: string }) {
   const [error, setError] = useState('')
   const [shown, setShown] = useState<{ file: TaskFile; url: string } | null>(null)
   const input = useRef<HTMLInputElement>(null)
+  const camera = useRef<HTMLInputElement>(null)
 
   useEffect(() => {
     let off = false
@@ -22,7 +25,7 @@ export function TaskFiles({ taskId }: { taskId: string }) {
     load()
     window.addEventListener('focus', load)
     return () => { off = true; window.removeEventListener('focus', load) }
-  }, [taskId])
+  }, [taskId, task.status, task.assigneeId])
   useEffect(() => () => { if (shown) URL.revokeObjectURL(shown.url) }, [shown])
 
   if (!list?.on || (!list.canAdd && !list.files.length)) return null
@@ -61,6 +64,12 @@ export function TaskFiles({ taskId }: { taskId: string }) {
         {list.files.length > 0 && <span className="num muted">{list.files.length}</span>}
       </div>
       <div className="stack" style={{ gap: 6 }}>
+        {task.needsPhoto && (
+          <div className="row" style={{ fontSize: 14, color: list.proof ? 'var(--green)' : 'var(--amber)' }}>
+            <Icon name={list.proof ? 'check' : 'camera'} size={18} />
+            <span>{list.proof ? 'صورة التنفيذ اترفعت' : `لازم صورة تثبت التنفيذ${users[task.assigneeId ?? ''] ? ` من ${users[task.assigneeId!].name}` : ''} قبل ما المهمة تتسلم`}</span>
+          </div>
+        )}
         {list.files.map((f) => (
           <div key={f.id} className="row">
             <button className="btn ghost" style={{ flex: 1, minWidth: 0, justifyContent: 'flex-start', textAlign: 'start', padding: '6px 8px' }} disabled={!!busy} onClick={() => open(f)}>
@@ -77,6 +86,12 @@ export function TaskFiles({ taskId }: { taskId: string }) {
           <div className="row wrap">
             <input ref={input} type="file" multiple hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) upload(fs) }} />
             <button className="btn" disabled={!!busy} onClick={() => input.current?.click()}><Icon name="upload" size={18} />{busy || 'ارفع ملف أو صورة'}</button>
+            {task.needsPhoto && !list.proof && !busy && (
+              <>
+                <input ref={camera} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; e.target.value = ''; if (fs.length) upload(fs) }} />
+                <button className="btn primary" onClick={() => camera.current?.click()}><Icon name="camera" size={18} />صوّر دلوقتي</button>
+              </>
+            )}
             {!busy && <span className="muted" style={{ fontSize: 12 }}>لحد <span className="num">20</span> ميجا للملف</span>}
           </div>
         )}

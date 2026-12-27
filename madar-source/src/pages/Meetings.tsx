@@ -282,7 +282,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     setDecisions((d.decisions ?? []).join('\n'))
     setRows((d.tasks ?? []).map((t) => ({
       key: uid('dt_'), on: true, title: t.title, description: t.description,
-      assigneeId: t.assigneeId && people.some((p) => p.id === t.assigneeId) ? t.assigneeId : me,
+      assigneeId: t.assigneeId && people.some((p) => p.id === t.assigneeId) ? t.assigneeId : '',
       dueAt: toLocalInput(t.dueAt ?? undefined), priority: (['low', 'medium', 'high', 'urgent'].includes(t.priority) ? t.priority : 'medium') as Priority,
     })))
     setStep('review')
@@ -310,10 +310,12 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     }
   }
 
+  const chosen = rows.filter((r) => r.on && r.title.trim())
+  const unowned = chosen.filter((r) => !r.assigneeId).length
   const save = () => {
     const company = companyId
     const lines = (v: string) => v.split('\n').map((x) => x.trim()).filter(Boolean)
-    const chosen = rows.filter((r) => r.on && r.title.trim())
+    if (unowned) return
     const mid = s.addMeeting({
       companyId: company, title: title.trim() || 'اجتماع', at: startedAt, durationMin: mode === 'live' ? minutes || undefined : undefined,
       source: mode, attendeeIds: [...new Set([me, ...chosen.map((r) => r.assigneeId)])], transcript: keepText ? transcript.trim() : '',
@@ -431,7 +433,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             </div>
 
             <div className="row"><h3 className="muted">المهام</h3><span className="spacer" />
-              <button className="btn sm ghost" onClick={() => setRows((r) => [...r, { key: uid('dt_'), on: true, title: '', description: '', assigneeId: me, dueAt: '', priority: 'medium' }])}><Icon name="plus" size={16} /> مهمة</button>
+              <button className="btn sm ghost" onClick={() => setRows((r) => [...r, { key: uid('dt_'), on: true, title: '', description: '', assigneeId: '', dueAt: '', priority: 'medium' }])}><Icon name="plus" size={16} /> مهمة</button>
             </div>
             {rows.length === 0 && <div className="muted" style={{ fontSize: 14 }}>مطلعش مهام. تقدر تضيف بإيدك.</div>}
             {rows.map((r) => (
@@ -442,7 +444,8 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
                 </div>
                 {r.description && <div className="muted" style={{ fontSize: 13, margin: '6px 28px 0 0' }}>{r.description}</div>}
                 <div className="row wrap" style={{ gap: 8, marginTop: 8 }}>
-                  <select className="select" value={r.assigneeId} onChange={(e) => patchRow(r.key, { assigneeId: e.target.value })} aria-label="المسؤول">
+                  <select className="select" value={r.assigneeId} onChange={(e) => patchRow(r.key, { assigneeId: e.target.value })} aria-label="المسؤول" aria-invalid={r.on && !!r.title.trim() && !r.assigneeId}>
+                    {!r.assigneeId && <option value="" disabled>اختار المسؤول</option>}
                     {people.map((u) => <option key={u.id} value={u.id}>{u.name}{u.id === me ? ' (أنا)' : ''}</option>)}
                   </select>
                   <input className="input num" type="datetime-local" value={r.dueAt} onChange={(e) => patchRow(r.key, { dueAt: e.target.value })} aria-label="الميعاد" />
@@ -460,9 +463,10 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
               </label>
             )}
 
+            {unowned > 0 && <div className="soft" style={{ fontSize: 14 }}>اختار المسؤول {unowned === 1 ? 'عن المهمة اللي ناقصها مسؤول' : `عن الـ ${unowned} اللي ناقصهم مسؤول`}، أو شيل العلامة من عليها.</div>}
             <div className="row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" onClick={() => setStep('capture')}>رجوع</button>
-              <button className="btn primary" onClick={save}><Icon name="check" size={18} />{' احفظ ووزّع المهام'}</button>
+              <button className="btn primary" onClick={save} disabled={unowned > 0}><Icon name="check" size={18} />{' احفظ ووزّع المهام'}</button>
             </div>
           </>
         )}

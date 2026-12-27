@@ -146,12 +146,15 @@ export function stepsShare(t: Task, userId: ID, key: string, now: Date): number 
   return all.length ? all.filter((x) => by(x.at, x.due!)).length / all.length : null
 }
 
+/** Is this person's own task part of that month's delivery score? Due that month and already decidable (handed over, or
+ *  past due), and given by someone who leads them: work people set for themselves or ask of each other doesn't move a score */
+export const countsIn = (t: Task, userId: ID, key: string, now: Date) =>
+  t.assigneeId === userId && t.creatorId !== userId && !t.peer && inMonth(t.dueAt, key) && (!!deliveredAt(t) || new Date(t.dueAt!) < now)
+
 export function monthScore(data: ScoreInput, userId: ID, companyId: ID, key: string, now = new Date()): MonthScore {
   const mine = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId === userId)
 
-  // tasks due this month that are already decidable (handed over, or past due)
-  // …given by someone who leads them: work people set for themselves or ask of each other doesn't raise or lower a score
-  const due = mine.filter((t) => t.creatorId !== userId && !t.peer && inMonth(t.dueAt, key) && (deliveredAt(t) || new Date(t.dueAt!) < now))
+  const due = mine.filter((t) => countsIn(t, userId, key, now))
   // …and the steps their leads gave them in other people's tasks: one share per task
   const steps = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId !== userId).map((t) => stepsShare(t, userId, key, now)).filter((x): x is number => x !== null)
   const items = due.length + steps.length

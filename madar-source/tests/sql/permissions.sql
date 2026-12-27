@@ -107,6 +107,19 @@ select t.as('stranger'), t.ok('files: not a member', t.files('tf') = 'no');
 reset role; update records set data = data || '{"role":"viewer"}' where id = 'u5:c1'; set role authenticated;
 select t.as('peer'), t.ok('files: a viewer opens and never adds', t.files('tf') = 'true false a.pdf:false,b.pdf:false');
 select t.ok('files: tables closed', not has_table_privilege('authenticated', 'file_stores', 'select') and not has_table_privilege('authenticated', 'task_files', 'select') and not has_table_privilege('authenticated', 'task_files', 'insert') and not has_table_privilege('anon', 'file_stores', 'select') and not has_function_privilege('anon', 'task_files_of(text)', 'execute'));
+-- a task that needs a photo
+select t.as('admin'), t.ok('photo: ask for one', t.edit('tasks', 'tf', '{"needsPhoto":true}') = 'ok');
+select t.as('emp'), t.ok('photo: a pdf is not one', t.edit('tasks', 'tf', '{"status":"review"}') = 'needs-photo' and t.edit('tasks', 'tf', '{"status":"done"}') = 'needs-photo'),
+  t.ok('photo: the rest still works', t.edit('tasks', 'tf', '{"status":"doing"}') = 'ok'), t.ok('photo: the doer can not lift it', t.edit('tasks', 'tf', '{"needsPhoto":false}') = 'forbidden');
+reset role; insert into task_files (task_id, company_id, name, mime, size, uploaded_by, odoo_id) values ('tf', 'c1', 'c.jpg', 'image/jpeg', 5, 'u2', 3); set role authenticated;
+select t.as('emp'), t.ok('photo: nor one from whoever asked', t.edit('tasks', 'tf', '{"status":"review"}') = 'needs-photo' and task_files_of('tf') -> 'proof' = 'false');
+reset role; insert into task_files (task_id, company_id, name, mime, size, uploaded_by, odoo_id) values ('tf', 'c1', 'd.jpg', 'image/jpeg', 5, 'u4', 4); set role authenticated;
+select t.as('emp'), t.ok('photo: handed in with one', t.edit('tasks', 'tf', '{"status":"review"}') = 'ok');
+select t.ok('photo: and it stays', t.files('tf') = 'true true a.pdf:true,b.pdf:false,c.jpg:false,d.jpg:false');
+select t.as('admin'), t.ok('photo: closed', t.edit('tasks', 'tf', '{"status":"done"}') = 'ok');
+select t.as('owner'), t.edit('tasks', 'tg', '{"needsPhoto":true}') \g /dev/null
+select t.ok('photo: not asked where there is no Odoo', t.edit('tasks', 'tg', '{"status":"done"}') = 'ok'), t.ok('photo: companies', file_companies() = '{c1}');
+select t.as('other'), t.ok('photo: only my companies', file_companies() = '{}');
 reset role;
 update records set data = data || '{"role":"employee"}' where id = 'u5:c1';
 delete from records where id in ('tf', 'tg');
