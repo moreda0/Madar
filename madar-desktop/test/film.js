@@ -1,0 +1,32 @@
+// Films the real program on Windows: a task runs in while someone is typing in another program
+const { app, BrowserWindow } = require('electron')
+const { execFile, spawn } = require('child_process')
+const http = require('http'), fs = require('fs'), path = require('path'), os = require('os')
+const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true })
+http.createServer((_q, r) => { r.setHeader('content-type', 'text/html'); r.end('<meta charset=utf-8>') }).listen(8123)
+process.env.MADAR_URL = 'http://localhost:8123/'; process.argv.push('--hidden')
+app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'madar-')))
+require('../main.js')
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+const ps = (code) => new Promise((ok) => { const f = path.join(os.tmpdir(), `p${Math.random()}.ps1`); fs.writeFileSync(f, '\ufeff' + code); execFile('powershell', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', f], (e, o, er) => { if (e) console.log(er); ok(o) }) })
+const log = [], mark = (n) => { log.push(`${n} ${Date.now()}`); console.log(n, Date.now()) }
+app.on('browser-window-created', (_e, w) => { if (BrowserWindow.getAllWindows().length > 1) w.once('show', () => mark('overlay-shown')) })
+app.whenReady().then(async () => {
+  await sleep(2500)
+  const f = path.join(os.tmpdir(), 'تقرير المبيعات.txt')
+  fs.writeFileSync(f, '\ufeffتقرير مبيعات شهر ديسمبر\r\n\r\nإجمالي المبيعات زاد عن الشهر اللي فات.\r\nأكتر صنف اتباع: الكابلات.\r\n\r\n')
+  await ps('(New-Object -ComObject Shell.Application).MinimizeAll()'); await sleep(1500)
+  spawn('explorer.exe', ['C:\\Windows\\Web']); await sleep(4000)
+  spawn('notepad.exe', [f]); await sleep(3000)
+  await ps(`Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int g,bool r);'
+$p=Get-Process notepad | ? MainWindowHandle -ne 0 | select -First 1; [W.U]::MoveWindow($p.MainWindowHandle,260,60,1080,720,$true)
+Add-Type -AssemblyName System.Windows.Forms; [Windows.Forms.Cursor]::Position=New-Object Drawing.Point 1300,300; [Windows.Forms.SendKeys]::SendWait('^{END}')`)
+  const ff = spawn('ffmpeg', ['-y', '-loglevel', 'info', '-f', 'gdigrab', '-framerate', '30', '-i', 'desktop', '-t', '21', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '16', '-pix_fmt', 'yuv420p', path.join(out, 'film.mp4')])
+  await new Promise((ok) => ff.stderr.on('data', (d) => { if (/frame=/.test(d)) ok() })); mark('film')
+  const typing = ps(`Add-Type -AssemblyName System.Windows.Forms; foreach($c in 'المطلوب الشهر الجاي نزود المخزون ونراجع أسعار الموردين قبل يوم الخميس.'.ToCharArray()){[Windows.Forms.SendKeys]::SendWait([string]$c); Start-Sleep -Milliseconds 130}`)
+  await sleep(2500)
+  await BrowserWindow.getAllWindows()[0].webContents.executeJavaScript(`madarDesktop.task({ id: 't1', head: 'منار كلّفك بمهمة جديدة', title: 'مراجعة عرض السعر للعميل', due: 'الميعاد النهارده 4:00 م' })`)
+  mark('task')
+  await new Promise((ok) => ff.on('close', ok)); await typing
+  fs.writeFileSync(path.join(out, 'marks.txt'), log.join('\n')); app.exit(0)
+})
