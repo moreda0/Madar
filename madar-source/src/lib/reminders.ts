@@ -47,7 +47,7 @@ export function useReminderEngine() {
       const s = useStore.getState()
       const now = Date.now()
       for (const t of s.tasks) {
-        if (t.status === 'done') continue
+        if (t.status === 'done' || t.status === 'review') continue // handed in: the wait isn't the employee's
         for (const x of stepDues(t)) {
           if (!x.dueAt) continue
           const due = new Date(x.dueAt).getTime()

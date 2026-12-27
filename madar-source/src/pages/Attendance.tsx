@@ -4,7 +4,9 @@ import { ask, useStore, useUI } from '../lib/store'
 import { roleIn, seesAll, useMyCompanies, useUserMap, watchedBy } from '../lib/access'
 import { checkCode, qrPayload, qrReader, shortCode } from '../lib/qr'
 import { isForgotten, isOpenShift, OPEN_SHIFT_HOURS, shiftOf } from '../lib/shift'
-import { companyQr } from '../lib/sync'
+import { companyQr, useIsOwner } from '../lib/sync'
+import { deliveredAt } from '../lib/performance'
+import { tapStatus } from '../lib/review'
 import type { AttendanceRecord, CheckMethod, Company } from '../lib/types'
 import { fmtDay, fmtDuration, fmtShortDate, fmtTime, fromLocalInput, haversine, isToday, minutesBetween, toLocalInput } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay } from '../components/ui'
@@ -28,6 +30,7 @@ export function Attendance() {
   const me = useStore((s) => s.currentUserId)!
   const attendance = useStore((s) => s.attendance)
   const memberships = useStore((s) => s.memberships)
+  const isOwner = useIsOwner()
   const units = useStore((s) => s.units)
   const tasks = useStore((s) => s.tasks)
   const checkIn = useStore((s) => s.checkIn)
@@ -52,7 +55,7 @@ export function Attendance() {
   useEffect(() => { const h = setInterval(() => tick((x) => x + 1), 30000); return () => clearInterval(h) }, [])
 
   const myTasks = useMemo(
-    () => tasks.filter((t) => company && t.companyId === company.id && t.assigneeId === me && t.status !== 'done'),
+    () => tasks.filter((t) => company && t.companyId === company.id && t.assigneeId === me && !deliveredAt(t)),
     [tasks, company, me],
   )
   const suggested = useMemo(
@@ -193,7 +196,7 @@ export function Attendance() {
           <div className="card-head" style={{ marginBottom: 4 }}>
             <h3>{open ? 'خطة النهارده' : 'هتشتغل على إيه النهارده؟'}</h3>
             <span className="spacer" />
-            <span className="num muted">{open ? `${plannedTasks.filter((t) => t.status === 'done').length}/${plannedTasks.length}` : planned.length}</span>
+            <span className="num muted">{open ? `${plannedTasks.filter(deliveredAt).length}/${plannedTasks.length}` : planned.length}</span>
           </div>
           {!open && myTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>{'مفيش مهام مفتوحة عليك في '}{company.short}</span>}
           {!open && myTasks.map((t) => {
@@ -209,10 +212,10 @@ export function Attendance() {
           {open && plannedTasks.length === 0 && <span className="muted" style={{ fontSize: 14 }}>ما اخترتش مهام مع الحضور</span>}
           {open && plannedTasks.map((t) => (
             <div key={t.id} className="row">
-              <button className={`check ${t.status === 'done' ? 'on' : ''}`} aria-pressed={t.status === 'done'} aria-label={t.title} onClick={() => updateTask(t.id, { status: t.status === 'done' ? 'doing' : 'done' }, me)}>
-                {t.status === 'done' && <Icon name="check" size={15} stroke={2.6} />}
+              <button className={`check ${t.status === 'done' ? 'on' : deliveredAt(t) ? 'wait' : ''}`} aria-pressed={!!deliveredAt(t)} aria-label={t.title} onClick={() => { const to = tapStatus({ memberships }, me, isOwner, t); if (to) updateTask(t.id, { status: to === 'todo' ? 'doing' : to }, me); else useUI.getState().openTask(t.id) }}>
+                {deliveredAt(t) && <Icon name="check" size={15} stroke={2.6} />}
               </button>
-              <span style={{ flex: 1, textDecoration: t.status === 'done' ? 'line-through' : 'none', color: t.status === 'done' ? 'var(--muted)' : undefined }}>{t.title}</span>
+              <span style={{ flex: 1, textDecoration: deliveredAt(t) ? 'line-through' : 'none', color: deliveredAt(t) ? 'var(--muted)' : undefined }}>{t.title}</span>
             </div>
           ))}
           {!open && <div className="muted" style={{ fontSize: 12 }}>المهام دي هتتربط بيوم الحضور، وفي الانصراف هنوريك خلصت منها كام.</div>}
@@ -233,7 +236,7 @@ export function Attendance() {
                   const r = day[0]
                   const last = day.at(-1)
                   const missed = all.filter((a) => a.method !== 'odoo' && isForgotten(a)).sort(byTime).at(-1)
-                  const done = r ? tasks.filter((t) => r.plannedTaskIds.includes(t.id) && t.status === 'done').length : 0
+                  const done = r ? tasks.filter((t) => r.plannedTaskIds.includes(t.id) && deliveredAt(t)).length : 0
                   const st = !r ? { t: 'لسه', c: 'var(--muted)' } : last!.checkOutAt ? { t: last!.earlyLeave ? 'انصرف بدري' : 'انصرف', c: last!.earlyLeave ? 'var(--amber)' : 'var(--soft)' } : r.late ? { t: 'متأخر', c: 'var(--amber)' } : { t: 'حاضر', c: 'var(--green-2)' }
                   return (
                     <tr key={m.userId}>
@@ -291,7 +294,7 @@ export function Attendance() {
       {outOpen && open && (
         <CheckoutModal
           planned={plannedTasks.length}
-          done={plannedTasks.filter((t) => t.status === 'done').length}
+          done={plannedTasks.filter(deliveredAt).length}
           mins={workedMins}
           onClose={() => setOutOpen(false)}
           onConfirm={(note) => {

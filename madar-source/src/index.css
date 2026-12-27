@@ -245,6 +245,7 @@ input[type='datetime-local'], input[type='time'] { color-scheme: light; }
   display: grid; place-items: center; cursor: pointer; color: #ffffff;
 }
 .check.on { background: var(--green); border-color: var(--green); }
+.check.wait { color: var(--violet, #8B4CA8); border-color: currentColor; }
 .tone-late { color: var(--rose); }
 .tone-warn { color: var(--amber); }
 .tone-muted { color: var(--soft); }

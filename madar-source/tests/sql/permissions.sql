@@ -123,7 +123,7 @@ select t.ok('no codes for employees', (select count(*) from team_access()) = 0),
 select t.ok('assignee moves', t.edit('tasks', 't1', '{"status":"doing"}') = 'ok'), t.ok('assignee can''t move the deadline', t.edit('tasks', 't1', '{"dueAt":"2030-01-01T00:00:00Z"}') = 'forbidden');
 select t.ok('assignee can''t delete', t.push('tasks', 't1', t.get('tasks', 't1'), null, true) = 'forbidden');
 select t.ok('comment as someone else', t.edit('tasks', 't1', '{"comments":[{"id":"c0","userId":"u2","text":"ok"}]}') = 'forbidden');
-select t.ok('done time not in the past', t.edit('tasks', 't1', '{"status":"done","completedAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.get('tasks', 't1') ->> 'completedAt')::timestamptz > now() - interval '25 hours');
+select t.ok('done time not in the past', t.edit('tasks', 't1', '{"status":"done","completedAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.get('tasks', 't1') ->> 'submittedAt')::timestamptz > now() - interval '25 hours');
 select t.ok('own task', t.push('tasks', 't4', '{"id":"t4","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u4","status":"todo"}') = 'ok');
 select t.ok('ask a colleague', t.push('tasks', 't5', '{"id":"t5","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u5","status":"todo","comments":[]}') = 'ok' and t.sees('tasks') = 't1,t4,t5');
 select t.ok('it stays out of the score', t.get('tasks', 't5') -> 'peer' = 'true' and t.edit('tasks', 't5', '{"peer":false}') = 'ok' and t.get('tasks', 't5') -> 'peer' = 'true');
@@ -309,6 +309,44 @@ select t.ok('works, and must be changed', (select encrypted_password = extension
 select t.ok('signed out everywhere', not exists (select 1 from auth.sessions s join auth.users u on u.id = s.user_id where u.email = 'emp@x.co'));
 select t.ok('others untouched', (select count(*) from auth.users where encrypted_password = 'old') = 2 and (select count(*) from auth.sessions) = 2);
 select t.ok('anon can''t', not has_function_privilege('anon', 'reset_password(text)', 'execute'));
+
+-- given work: the reviewer checks it, the owner receives it, and nobody else closes it
+set role authenticated;
+begin;
+select t.as('owner'), t.ok('an ordinary employee again', t.edit('memberships', 'u5:c1', '{"role":"employee"}') = 'ok');
+select t.as('admin'), t.ok('reviewer is the owner''s choice', t.edit('memberships', 'u4:c1', '{"reviewerId":"u5"}') = 'forbidden');
+select t.as('emp'), t.ok('nor the employee''s', t.edit('memberships', 'u4:c1', '{"reviewerId":"u5"}') = 'forbidden');
+select t.as('owner'), t.ok('nobody reviews themselves', t.edit('memberships', 'u4:c1', '{"reviewerId":"u4"}') = 'forbidden');
+select t.as('peer'); create temp table st as select access_stamp() s; grant all on st to authenticated;
+select t.as('owner'), t.ok('owner sets one', t.edit('memberships', 'u4:c1', '{"reviewerId":"u5"}') = 'ok');
+select t.as('peer'), t.ok('their app loads again', access_stamp() <> (select s from st));
+select t.as('admin'), t.ok('admin edits the rest', t.edit('memberships', 'u4:c1', '{"title":"x"}') = 'ok');
+select t.ok('give', t.push('tasks', 'rv', '{"id":"rv","companyId":"c1","title":"x","creatorId":"u2","assigneeId":"u4","status":"todo","createdAt":"2026-12-01T00:00:00Z","comments":[],"subtasks":[]}') = 'ok');
+select t.as('peer'), t.ok('reviewer sees it', t.get('tasks', 'rv') is not null);
+select t.ok('not before it is handed in', t.edit('tasks', 'rv', '{"status":"review"}') = 'forbidden' and t.edit('tasks', 'rv', '{"title":"y"}') = 'forbidden');
+select t.as('emp'), t.ok('done means handed in', t.edit('tasks', 'rv', '{"status":"done","completedAt":"2030-01-01T00:00:00Z"}') = 'ok');
+select t.ok('handed in', t.get('tasks', 'rv') ->> 'status' = 'review' and not t.get('tasks', 'rv') ? 'completedAt' and (t.get('tasks', 'rv') ->> 'submittedAt')::timestamptz <= now());
+select t.ok('no self review', t.edit('tasks', 'rv', '{"reviewedAt":"2026-12-01T00:00:00Z","reviewedBy":"u5"}') = 'ok' and not t.get('tasks', 'rv') ? 'reviewedAt');
+select t.ok('nor receiving', t.edit('tasks', 'rv', '{"receivedBy":"u1"}') = 'forbidden');
+select t.as('admin'), t.ok('the general manager can''t close it', t.edit('tasks', 'rv', '{"status":"done","receivedBy":"u1"}') = 'ok' and t.get('tasks', 'rv') ->> 'status' = 'review' and not t.get('tasks', 'rv') ?| '{receivedBy,reviewedAt}');
+select t.as('peer'), t.ok('reviewer changes nothing else', t.edit('tasks', 'rv', '{"title":"y"}') = 'forbidden' and t.edit('tasks', 'rv', '{"rating":5,"ratedBy":"u5"}') = 'forbidden');
+select t.ok('reviewer says good', t.edit('tasks', 'rv', '{"reviewedAt":"2020-01-01T00:00:00Z","reviewedBy":"u3"}') = 'ok' and t.get('tasks', 'rv') ->> 'reviewedBy' = 'u5' and (t.get('tasks', 'rv') ->> 'reviewedAt')::timestamptz > now() - interval '1 minute' and t.get('tasks', 'rv') ->> 'status' = 'review');
+select t.ok('reviewer can''t close it', t.edit('tasks', 'rv', '{"status":"done"}') = 'ok' and t.get('tasks', 'rv') ->> 'status' = 'review');
+select t.ok('sends it back with a note', t.edit('tasks', 'rv', '{"status":"doing","comments":[{"id":"c1","userId":"u5","text":"fix"}]}') = 'ok' and not t.get('tasks', 'rv') ?| '{reviewedAt,submittedAt}');
+select t.as('emp'), t.ok('again', t.edit('tasks', 'rv', '{"status":"review"}') = 'ok' and t.get('tasks', 'rv') ? 'submittedAt' and not t.get('tasks', 'rv') ? 'reviewedAt');
+select t.as('peer'), t.ok('done from the reviewer = good', t.edit('tasks', 'rv', '{"status":"done"}') = 'ok' and t.get('tasks', 'rv') ->> 'reviewedBy' = 'u5');
+create temp table sub as select t.get('tasks', 'rv') ->> 'submittedAt' as h;
+grant all on sub to authenticated;
+select t.as('owner'), t.ok('owner receives', t.edit('tasks', 'rv', '{"status":"done","completedAt":"2030-01-01T00:00:00Z"}') = 'ok' and t.get('tasks', 'rv') @> '{"status":"done","receivedBy":"u1","reviewedBy":"u5"}' and t.get('tasks', 'rv') ->> 'submittedAt' = (select h from sub));
+select t.as('emp'), t.ok('closed', t.edit('tasks', 'rv', '{"status":"doing"}') = 'forbidden');
+select t.as('admin'), t.ok('for the general manager too', t.edit('tasks', 'rv', '{"status":"doing"}') = 'forbidden' and t.edit('tasks', 'rv', '{"rating":4,"ratedBy":"u2"}') = 'ok' and t.get('tasks', 'rv') ->> 'status' = 'done');
+-- a finished task of one's own, handed to someone, is not finished work of theirs
+select t.ok('own work closes', t.push('tasks', 'ow', '{"id":"ow","companyId":"c1","title":"x","creatorId":"u2","assigneeId":"u2","status":"done","comments":[],"subtasks":[]}') = 'ok' and t.get('tasks', 'ow') ->> 'status' = 'done');
+select t.ok('no way round', t.edit('tasks', 'ow', '{"assigneeId":"u4"}') = 'ok' and t.get('tasks', 'ow') ->> 'status' = 'review');
+select t.as('emp'), t.ok('own note', t.push('tasks', 'nt', '{"id":"nt","companyId":"c1","title":"x","creatorId":"u4","assigneeId":"u4","status":"done","comments":[],"subtasks":[]}') = 'ok' and t.get('tasks', 'nt') ->> 'status' = 'done');
+select t.as('peer'), t.ok('a private note isn''t the reviewer''s', t.get('tasks', 'nt') is null);
+rollback;
+set role authenticated;
 
 -- moving someone to another company (the app sends it as one batch): they never lose their sign-in, and their task follows
 begin;

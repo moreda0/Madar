@@ -2,11 +2,12 @@
 // It comes when the company's working day ends, on its working days only. Only the server makes it.
 // supabase/functions/madar-push carries the part between the marks word for word (a test checks).
 import { clockOf, stepDues } from './nag'
-import type { Company, Leave, Subtask, Task, User } from './types'
+import type { Company, Leave, Membership, Subtask, Task, User } from './types'
 
-type DayTask = Pick<Task, 'id' | 'companyId' | 'title' | 'status' | 'assigneeId' | 'createdAt' | 'dueAt' | 'submittedAt' | 'completedAt'> & { subtasks?: Subtask[] }
+type DayTask = Pick<Task, 'id' | 'companyId' | 'title' | 'status' | 'assigneeId' | 'createdAt' | 'dueAt' | 'submittedAt' | 'completedAt' | 'creatorId' | 'peer' | 'reviewedAt'> & { subtasks?: Subtask[] }
 type DayCompany = Pick<Company, 'id' | 'name' | 'short' | 'workStart' | 'workEnd' | 'tz' | 'workDays' | 'sample'>
 type DayLeave = Pick<Leave, 'userId' | 'companyId' | 'from' | 'to' | 'status'>
+type DayMember = Pick<Membership, 'userId' | 'companyId' | 'reviewerId'>
 type DayUser = Pick<User, 'id' | 'name'>
 
 // --- daily:start
@@ -37,7 +38,7 @@ const tasksWord = (n: number) => (n === 1 ? 'مهمة واحدة' : n === 2 ? '�
 const upTo3 = (list: string[]) => list.slice(0, 3).join('، ') + (list.length > 3 ? `، و${list.length - 3} كمان` : '')
 
 /** the summary of one company's day, or nothing when there was no work to speak of */
-export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompany, { from, to }: { from: number; to: number }): { title: string; body: string } | null {
+export function dailyText(d: { tasks: DayTask[]; users: DayUser[]; memberships?: DayMember[] }, c: DayCompany, { from, to }: { from: number; to: number }): { title: string; body: string } | null {
   const tasks = d.tasks.filter((t) => t.companyId === c.id)
   // two words of the name, or more when someone else shares them
   const nameOf = (id?: string) => {
@@ -53,7 +54,14 @@ export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompa
     const at = Date.parse((t.status === 'done' || t.status === 'review' ? t.submittedAt ?? t.completedAt : undefined) ?? '')
     return at >= from && at < to
   })
-  const waiting = done.filter((t) => t.status === 'review').length
+  // everything handed in and not closed yet, from any day: with its reviewer, or waiting for the owner to receive it
+  const pending = { review: 0, receive: 0 }
+  for (const t of tasks) {
+    if (t.status !== 'review' || !t.assigneeId || t.assigneeId === t.creatorId || t.peer) continue
+    const people = (d.memberships ?? []).filter((m) => m.companyId === c.id)
+    const reviewer = people.find((m) => m.userId === t.assigneeId)?.reviewerId
+    pending[!t.reviewedAt && reviewer && reviewer !== t.assigneeId && people.some((m) => m.userId === reviewer) ? 'review' : 'receive']++
+  }
   const doneBy = new Map<string, number>()
   for (const t of done) doneBy.set(nameOf(t.assigneeId), (doneBy.get(nameOf(t.assigneeId)) ?? 0) + 1)
 
@@ -76,7 +84,7 @@ export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompa
       load.set(userId, l)
     }
   }
-  if (!done.length && !load.size && !late.length) return null
+  if (!done.length && !load.size && !late.length && !pending.review && !pending.receive) return null
   late.sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))
   const busy = [...load].filter(([, l]) => l.open >= BUSY_OPEN || l.late >= BUSY_LATE).sort(([, a], [, b]) => b.open + b.late - a.open - a.late)
 
@@ -84,10 +92,12 @@ export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompa
     title: `ملخص النهارده في ${c.short || c.name}`,
     body: [
       done.length
-        ? `خلص ${tasksWord(done.length)}: ${upTo3([...doneBy].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} (${n})`))}${waiting ? `. مستني مراجعة: ${waiting}` : ''}`
+        ? `خلص ${tasksWord(done.length)}: ${upTo3([...doneBy].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} (${n})`))}`
         : 'خلص: مفيش مهام خلصت',
       late.length ? `متأخر ${tasksWord(late.length)}: ${upTo3(late.map((t) => `${t.title} (${nameOf(t.userId)})`))}` : 'متأخر: مفيش',
       busy.length ? `عليه ضغط: ${upTo3(busy.map(([id, l]) => `${nameOf(id)} (${l.open} مفتوحة${l.late ? `، ${l.late} متأخرة` : ''})`))}` : 'عليه ضغط: محدش',
+      ...(pending.receive ? [`مستني استلامك: ${tasksWord(pending.receive)}`] : []),
+      ...(pending.review ? [`عند المراجعين: ${tasksWord(pending.review)}`] : []),
     ].join('\n'),
   }
 }

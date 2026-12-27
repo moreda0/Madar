@@ -9,6 +9,9 @@ import { myOpenSteps } from '../lib/steps'
 import { TaskRow } from '../components/TaskRow'
 import { Empty, Ring } from '../components/ui'
 import { Icon } from '../components/Icon'
+import { WaitingForMe } from '../components/Review'
+import { needsReceipt } from '../lib/review'
+import { deliveredAt } from '../lib/performance'
 import { PushCard } from '../components/PushCard'
 import { BackupCard } from '../components/BackupCard'
 
@@ -33,13 +36,16 @@ export function Today() {
     const sod = startOfDay().getTime()
     const eod = endOfDay().getTime()
     const week = eod + 7 * 864e5
-    const open = mine.filter((t) => t.status !== 'done')
+    const handed = (t: Task) => t.status === 'review' && needsReceipt(t) // their part is over
+    const open = mine.filter((t) => t.status !== 'done' && !handed(t))
     return {
       late: open.filter((t) => t.dueAt && new Date(t.dueAt).getTime() < now.getTime()).sort(byUrgency),
       today: open.filter((t) => t.dueAt && new Date(t.dueAt).getTime() >= now.getTime() && new Date(t.dueAt).getTime() <= eod).sort(byUrgency),
       soon: open.filter((t) => t.dueAt && new Date(t.dueAt).getTime() > eod && new Date(t.dueAt).getTime() <= week).sort(byUrgency),
       undated: open.filter((t) => !t.dueAt),
-      doneToday: mine.filter((t) => t.status === 'done' && t.completedAt && new Date(t.completedAt).getTime() >= sod),
+      open,
+      handed: mine.filter(handed),
+      doneToday: mine.filter((t) => (t.status === 'done' || handed(t)) && new Date(deliveredAt(t) ?? 0).getTime() >= sod),
     }
   }, [mine])
 
@@ -57,6 +63,7 @@ export function Today() {
 
       <PushCard brief />
       <BackupCard />
+      <WaitingForMe />
 
       <div className="grid grid-3">
         <div className="card glow row span-2" style={{ gap: 16 }}>
@@ -74,7 +81,7 @@ export function Today() {
           </div>
         </div>
         <div className="card grid" style={{ gap: 12, alignContent: 'center', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' }}>
-          <Stat v={mine.filter((t) => t.status !== 'done').length} l="مفتوحة ليا" />
+          <Stat v={groups.open.length} l="مفتوحة ليا" />
           <Stat v={groups.late.length} l="متأخرة" tone={groups.late.length ? 'var(--rose)' : undefined} />
           <Stat v={groups.soon.length} l="الأسبوع ده" />
           <Stat v={groups.doneToday.length} l="خلصت النهارده" tone="var(--green-2)" />
@@ -101,6 +108,7 @@ export function Today() {
           <Section title="النهارده" tasks={groups.today} empty={groups.late.length === 0 ? 'مفيش مهام النهارده' : undefined} />
           <Section title="الأيام الجاية" tasks={groups.soon} />
           <Section title="من غير ميعاد" tasks={groups.undated} />
+          <Section title="سلّمتها ومستنية تأكيد" tasks={groups.handed} />
           {mine.length === 0 && steps.length === 0 && (
             <div className="card">
               <Empty icon="tasks" title="مفيش مهام عليك لسه">
@@ -115,7 +123,7 @@ export function Today() {
           {shownLead.map((c) => {
             const ct = tasks.filter((t) => t.companyId === c.id)
             const open = ct.filter((t) => t.status !== 'done')
-            const late = open.filter((t) => t.dueAt && new Date(t.dueAt) < now)
+            const late = open.filter((t) => t.status !== 'review' && t.dueAt && new Date(t.dueAt) < now)
             const review = ct.filter((t) => t.status === 'review')
             const team = new Set(watchedBy({ units, memberships }, me.id, c.id).map((m) => m.userId))
             const members = team.size

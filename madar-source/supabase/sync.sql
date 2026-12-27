@@ -152,6 +152,20 @@ language sql immutable as $$
   select coalesce(array_agg((p_task ->> 'companyId') || ':' || (x #>> '{}')), '{}') from jsonb_path_query(p_task, '$.subtasks[*].assigneeId') x where jsonb_typeof(x) = 'string'
 $$;
 
+-- "company:person" for everyone whose finished work I review (their membership names me), while I'm in that company
+create or replace function private.my_reviewed() returns text[]
+language sql stable security definer set search_path = public as $$
+  select coalesce(array_agg((data ->> 'companyId') || ':' || (data ->> 'userId')), '{}') from records
+  where kind = 'memberships' and not deleted and data ->> 'reviewerId' = private.me() and data ->> 'userId' <> private.me()
+    and data ->> 'companyId' = any (private.my_companies())
+$$;
+
+-- work given to someone by whoever leads them: it is done only when Madar's owner receives it
+create or replace function private.needs_receipt(p_task jsonb) returns boolean
+language sql immutable as $$
+  select coalesce(p_task ->> 'assigneeId' <> p_task ->> 'creatorId', false) and p_task -> 'peer' is distinct from 'true'
+$$;
+
 -- ---------- reading ----------
 
 alter table public.records enable row level security;
@@ -180,7 +194,8 @@ create policy records_read on public.records for select to authenticated using (
           or data ->> 'unitId' = any ((select private.my_units())::text[])
           or (data ->> 'companyId') || ':' || (select private.me()) = any (private.step_people(data))
           or private.step_people(data) && (select private.my_seen_people())::text[]
-          or (data ->> 'companyId') || ':' || (data ->> 'assigneeId') = any ((select private.my_seen_people())::text[])))
+          or (data ->> 'companyId') || ':' || (data ->> 'assigneeId') = any ((select private.my_seen_people())::text[])
+          or (private.needs_receipt(data) and (data ->> 'companyId') || ':' || (data ->> 'assigneeId') = any ((select private.my_reviewed())::text[]))))
       when 'attendance' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
       when 'ratings' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
       when 'reviews' then data ->> 'userId' = (select private.me()) or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
@@ -341,6 +356,47 @@ begin
 end $$;
 
 /*
+ Finished work is confirmed twice: the person's reviewer checks it, then Madar's owner receives it, and only then is it
+ done. Anyone else who marks it done only hands it in, so an old version of the app or a change made with no network
+ isn't lost. No reviewer = straight to the owner. src/lib/review.ts shows people the same rules.
+*/
+create or replace function private.settle_review(cur jsonb, nw jsonb, p_me text, p_owner boolean) returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare
+  was  boolean := cur is not null and private.needs_receipt(cur);
+  same boolean := was and cur ->> 'assigneeId' = nw ->> 'assigneeId' and cur ->> 'companyId' = nw ->> 'companyId';
+  said boolean := nw ? 'reviewedAt'; -- the reviewer pressed "it's good"
+  old  jsonb := '{}';
+begin
+  nw := nw - 'reviewedAt' - 'reviewedBy' - 'receivedBy';
+  if not private.needs_receipt(nw) then return nw; end if;
+  if was then select coalesce(jsonb_object_agg(key, value), '{}') into old from jsonb_each(cur) where key in ('reviewedAt', 'reviewedBy', 'receivedBy'); end if;
+  if was and cur ->> 'status' = 'done' then
+    if nw ->> 'status' = 'done' then return nw || old; end if;
+    if cur ? 'receivedBy' and not p_owner then perform private.no('forbidden'); end if;
+  end if;
+  if not same or cur ->> 'status' is distinct from 'review' then old := '{}'; end if;
+  if nw ->> 'status' = 'done' then
+    if p_owner then return nw || old || jsonb_build_object('receivedBy', p_me); end if;
+    said := true;
+    nw := nw - 'completedAt' || jsonb_build_object('status', 'review', 'submittedAt', coalesce(
+      case when cur ->> 'status' = 'review' then cur ->> 'submittedAt' end, private.sane(coalesce(nw ->> 'completedAt', private.iso(now())), now() - interval '1 day')));
+  end if;
+  nw := nw - 'completedAt';
+  if nw ->> 'status' is distinct from 'review' then return nw - 'submittedAt'; end if;
+  if cur ->> 'status' = 'review' then
+    -- already handed in: the time it was delivered stays
+    if cur ? 'submittedAt' then nw := nw || jsonb_build_object('submittedAt', cur -> 'submittedAt'); end if;
+  elsif not nw ? 'submittedAt' then nw := nw || jsonb_build_object('submittedAt', private.iso(now()));
+  end if;
+  if same and cur ->> 'status' = 'review' and not old ? 'reviewedAt' and said
+     and (p_owner or (nw ->> 'companyId') || ':' || (nw ->> 'assigneeId') = any (private.my_reviewed())) then
+    old := jsonb_build_object('reviewedAt', private.iso(now()), 'reviewedBy', p_me);
+  end if;
+  return nw || old;
+end $$;
+
+/*
  Checks one change and returns the data to store. Raises when it isn't allowed.
  cur = stored version (null when new), nw = the wanted version, del = removing it.
 */
@@ -418,6 +474,8 @@ begin
     if not owner and k = 'memberships' and exists (
       select 1 from records r join workspace_members w on w.email = lower(r.data ->> 'email') and w.role = 'owner' where r.kind = 'users' and not r.deleted and r.id = who)
       and cur is not null and (del or cur ->> 'role' is distinct from nw ->> 'role') then perform private.no('forbidden'); end if;
+    -- who reviews whose work is the owner's choice, and nobody reviews their own
+    if k = 'memberships' and not del and nw ->> 'reviewerId' is distinct from cur ->> 'reviewerId' and (not owner or nw ->> 'reviewerId' = who) then perform private.no('forbidden'); end if;
     if admin then return nw; end if;
     -- whoever just made a company becomes its first admin
     if k = 'memberships' and cur is null and who = me and not del
@@ -439,7 +497,11 @@ begin
       end if;
       if not full_ then
         if role is null then perform private.no('forbidden'); end if;
-        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{status,completedAt,submittedAt,subtasks,comments}');
+        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{status,completedAt,submittedAt,reviewedAt,reviewedBy,subtasks,comments}');
+        elsif private.needs_receipt(cur) and c || ':' || (cur ->> 'assigneeId') = any (private.my_reviewed()) then
+          -- its reviewer: says it's good or sends it back, once it is handed in. Their own step in it too
+          perform private.only(cur, nw, case when cur ->> 'status' = 'review' and nw ->> 'status' <> 'todo' then '{status,completedAt,submittedAt,reviewedAt,reviewedBy,comments}'::text[] else '{comments}' end
+            || case when c || ':' || me = any (private.step_people(cur)) then '{subtasks}'::text[] else '{}' end);
         elsif c || ':' || me = any (private.step_people(cur)) then perform private.only(cur, nw, '{subtasks,comments}'); -- their own step
         else perform private.no('forbidden'); end if;
       end if;
@@ -477,7 +539,7 @@ begin
     if nw ->> 'submittedAt' is distinct from cur ->> 'submittedAt' and nw ->> 'submittedAt' is not null then
       nw := nw || jsonb_build_object('submittedAt', private.sane(nw ->> 'submittedAt', now() - interval '1 day'));
     end if;
-    return nw;
+    return private.settle_review(cur, nw, me, owner);
   end if;
 
   if k = 'notifications' then
@@ -793,6 +855,7 @@ language sql stable security definer set search_path = public as $$
   select case when is_member() then md5(concat_ws('|', is_owner(), private.me(),
     (select string_agg(id || (data ->> 'role') || coalesce(data ->> 'unitId', ''), ',' order by id) from records where kind = 'memberships' and not deleted and data ->> 'userId' = private.me()),
     (select string_agg(x, ',' order by x) from unnest(private.my_people()) x),
+    (select string_agg(x, ',' order by x) from unnest(private.my_reviewed()) x),
     (select string_agg(x, ',' order by x) from unnest(private.my_units()) x))) end
 $$;
 
@@ -866,7 +929,7 @@ grant select on public.records to authenticated;
 grant usage on schema public to anon, authenticated;
 grant usage on schema private to authenticated;
 revoke all on all functions in schema private from public, anon, authenticated;
-grant execute on function private.me(), private.my_companies(), private.my_admin_companies(), private.my_units(), private.my_people(), private.my_seen_companies(), private.my_seen_people(), private.my_coworkers(), private.my_meetings(), private.step_people(jsonb) to authenticated;
+grant execute on function private.me(), private.my_companies(), private.my_admin_companies(), private.my_units(), private.my_people(), private.my_seen_companies(), private.my_seen_people(), private.my_coworkers(), private.my_meetings(), private.step_people(jsonb), private.my_reviewed(), private.needs_receipt(jsonb) to authenticated;
 grant execute on function private.apply_records(jsonb, boolean) to authenticated;
 revoke all on function public.my_email(), public.is_member(), public.is_owner(), public.claim_workspace(text), public.push_records(jsonb, boolean), public.merge_record(text, text, jsonb, jsonb),
   public.team_access(), public.admin_companies(), public.new_invite(text), public.access_stamp(), public.company_qr(text, boolean), public.verify_qr(text, text), public.deleted_companies(), public.restore_company(text), public.records_stamp()

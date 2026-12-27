@@ -5,6 +5,7 @@ import { useChat } from './chat'
 import { merge3, same } from './merge'
 import { kvDel, kvGet, kvSet, saver } from './storage'
 import { emptyData, useStore, useUI, type Data, type State } from './store'
+import { owner } from './review'
 import type { User } from './types'
 import { initialsOf, uid } from './utils'
 
@@ -74,6 +75,7 @@ const setStatus = (p: Partial<SyncState>) => useSync.setState(p)
 export const isOwnerRole = (role?: string) => role === 'owner' || role === 'owner-new'
 /** Madar's settings are the owner's alone (or whoever is on this device, without a server) */
 export const useIsOwner = () => useSync((s) => s.status === 'off' || isOwnerRole(s.role))
+owner.isHere = () => { const s = useSync.getState(); return s.status === 'off' || isOwnerRole(s.role) }
 /** signed in, but not let into the workspace (yet) */
 export const isBlocked = (role?: string) => role === 'not-invited' || needsCode(role)
 export const needsCode = (role?: string) => role === 'needs-code' || role === 'bad-code' || role === 'locked'

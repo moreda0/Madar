@@ -4,6 +4,7 @@ import { useStore, useUI } from '../lib/store'
 import { canWorkOn, useCompanyMap, useUserMap, useVisibleTasks } from '../lib/access'
 import type { Priority, Task, TaskStatus } from '../lib/types'
 import { dueLabel, fmtDay, fmtMonth, hexA, PRIORITY_COLOR, PRIORITY_LABEL, PRIORITY_WEIGHT, sameDay, STATUS_LABEL, STATUS_ORDER, ink } from '../lib/utils'
+import { waitsFor } from '../lib/review'
 import { isMine } from '../lib/steps'
 import { TaskRow } from '../components/TaskRow'
 import { Avatar, Empty } from '../components/ui'
@@ -149,7 +150,7 @@ function KanbanView({ tasks }: { tasks: Task[] }) {
                     {t.assigneeId && <Avatar user={users[t.assigneeId]} size="sm" />}
                     <span className="muted" style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{users[t.assigneeId ?? '']?.name.split(' ')[0]}</span>
                     <span className="spacer" />
-                    <span className={`num tone-${st === 'done' ? 'muted' : due.tone}`}>{st === 'done' ? '✓' : due.text}</span>
+                    <span className={`num tone-${st === 'done' || waitsFor({ memberships }, t) ? 'muted' : due.tone}`}>{st === 'done' ? '✓' : waitsFor({ memberships }, t) === 'review' ? 'مستنية المراجعة' : waitsFor({ memberships }, t) ? 'مستنية الاستلام' : due.text}</span>
                   </div>
                 </button>
               )

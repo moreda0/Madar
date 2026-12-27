@@ -9,6 +9,7 @@ import { isComplex, localAssistant, type AssistantData } from '../../src/lib/ass
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
 import { dailyText, dayEnded } from '../../src/lib/daily'
+import { owner, reviewerOf, tapStatus, waitsFor } from '../../src/lib/review'
 import { did } from '../../src/lib/words'
 import { canTickStep } from '../../src/lib/steps'
 import { cleanTemplate, dueIn, fromTemplate, moveSteps, STARTERS, templatesOf, toTemplate, workDaysBetween } from '../../src/lib/templates'
@@ -200,6 +201,50 @@ describe('store', () => {
     s().updateTask(id, { status: 'done' }, 'mgr'); expect(t().submittedAt).toBe(at)
     s().updateTask(id, { status: 'doing' }, 'mgr'); expect(t().submittedAt).toBeUndefined()
   })
+  describe('given work is closed by the reviewer, then the owner', () => {
+    const base = { companyId: 'c', title: 't', description: '', status: 'todo' as const, priority: 'low' as const, remindBefore: 0, subtasks: [] }
+    const t = (id: string) => s().tasks.find((x) => x.id === id)!
+    const as = (id: string, patch: Partial<Task>, who: string) => { owner.isHere = () => who === 'boss'; s().updateTask(id, patch, who); return t(id) }
+    const give = (assigneeId = 'emp', creatorId = 'boss') => { owner.isHere = () => creatorId === 'boss'; return s().addTask({ ...base, assigneeId, creatorId }, creatorId) }
+    beforeEach(() => s().upsertMembership({ ...memberships[2], reviewerId: 'mgr' }))
+    afterEach(() => { owner.isHere = () => true })
+    it('the whole way', () => {
+      const id = give()
+      const alerts = () => s().notifications.filter((n) => n.kind === 'status').map((n) => n.userId)
+      expect(as(id, { status: 'done' }, 'emp')).toMatchObject({ status: 'review', submittedAt: expect.any(String) })
+      expect(t(id).completedAt).toBeUndefined()
+      expect([waitsFor(s(), t(id)), reviewerOf(s(), t(id))]).toEqual(['review', 'mgr'])
+      expect(alerts()).toEqual(['mgr']) // the owner isn't flooded
+      expect(as(id, { reviewedAt: 'x' }, 'emp').reviewedAt).toBeUndefined() // not by the person
+      expect(as(id, { reviewedAt: 'x' }, 'mgr')).toMatchObject({ status: 'review', reviewedBy: 'mgr' })
+      expect(waitsFor(s(), t(id))).toBe('receive')
+      expect(as(id, { status: 'done' }, 'mgr').status).toBe('review')
+      const handed = t(id).submittedAt
+      expect(as(id, { status: 'done' }, 'boss')).toMatchObject({ status: 'done', receivedBy: 'boss', reviewedBy: 'mgr', submittedAt: handed })
+      expect(as(id, { status: 'todo' }, 'emp').status).toBe('done') // closed for good
+      expect(alerts()).toEqual(['emp', 'mgr'])
+    })
+    it('sent back with a note, and reviewed again', () => {
+      const id = give()
+      as(id, { status: 'review' }, 'emp'); as(id, { reviewedAt: 'x' }, 'mgr')
+      owner.isHere = () => true; s().returnTask(id, 'ناقص رقم', 'boss')
+      expect(t(id)).toMatchObject({ status: 'doing', comments: [{ text: 'ناقص رقم' }] })
+      expect([t(id).reviewedAt, t(id).submittedAt]).toEqual([undefined, undefined])
+      expect(s().notifications[0]).toMatchObject({ userId: 'emp', body: 't: ناقص رقم' })
+      as(id, { status: 'review' }, 'emp'); expect(waitsFor(s(), t(id))).toBe('review')
+    })
+    it('no reviewer: straight to the owner. Own notes and colleagues\' requests close as before', () => {
+      const id = give('other'); as(id, { status: 'done' }, 'other'); expect(waitsFor(s(), t(id))).toBe('receive')
+      const own = give('emp', 'emp'); expect(as(own, { status: 'done' }, 'emp').status).toBe('done')
+      const asked = give('emp', 'other'); expect(t(asked).peer).toBe(true); expect(as(asked, { status: 'done' }, 'emp').status).toBe('done')
+    })
+    it('what a tap does', () => {
+      const id = give()
+      expect([tapStatus(s(), 'emp', false, t(id)), tapStatus(s(), 'mgr', false, t(id)), tapStatus(s(), 'boss', true, t(id))]).toEqual(['review', null, null])
+      as(id, { status: 'review' }, 'emp'); expect(tapStatus(s(), 'boss', true, t(id))).toBeNull() // not before the review
+      as(id, { reviewedAt: 'x' }, 'mgr'); expect(tapStatus(s(), 'boss', true, t(id))).toBe('done')
+    })
+  })
   it('one task for several people: a copy, an alert and a score of their own', () => {
     const t = { companyId: 'c', title: 't', description: '', status: 'todo' as const, priority: 'low' as const, creatorId: 'mgr', dueAt: '2026-12-30T10:00:00Z', remindBefore: 30, subtasks: [{ id: 'x', title: 'step', done: false }] }
     const ids = s().addTaskFor(t, ['emp', 'other', 'emp', 'mgr'], 'mgr')
@@ -385,10 +430,14 @@ describe('the end-of-day summary', () => {
     ])!
     expect(got.title).toBe('ملخص النهارده في انرجي')
     expect(got.body.split('\n')).toEqual([
-      'خلص 3 مهام: أحمد علي (2)، منة الله الجنتيري (1). مستني مراجعة: 1',
+      'خلص 3 مهام: أحمد علي (2)، منة الله الجنتيري (1)',
       'متأخر مهمتين: جرد (من غير مسؤول)، تقرير (منة الله الجنتيري)',
       'عليه ضغط: أحمد علي (5 مفتوحة)',
+      'مستني استلامك: مهمة واحدة',
     ])
+    const handed = task({ status: 'review', submittedAt: past })
+    const members = [{ userId: 'emp', companyId: 'c', reviewerId: 'mgr' }, { userId: 'mgr', companyId: 'c' }]
+    expect(dailyText({ tasks: [handed, { ...handed, reviewedAt: past }, { ...handed, peer: true }], users, memberships: members }, day, span)!.body).toMatch(/\nمستني استلامك: مهمة واحدة\nعند المراجعين: مهمة واحدة$/)
   })
   it('counts late steps, on whoever has them', () => {
     const late = task({ title: 'م', dueAt: '2026-12-30T10:00:00Z', subtasks: [{ id: '1', title: 'خ', done: false, assigneeId: 'mgr', dueAt: past }] })

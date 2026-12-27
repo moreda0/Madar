@@ -67,6 +67,8 @@ export interface Membership {
   role: Role
   unitId?: ID
   title?: string
+  /** checks this person's finished work before the owner receives it (lib/review.ts). Only the owner sets it */
+  reviewerId?: ID
 }
 
 export interface Subtask {
@@ -120,6 +122,11 @@ export interface Task {
   completedAt?: string
   /** handed in for review: this is when the work was delivered, however long the review takes */
   submittedAt?: string
+  /** the reviewer said it's good, and who that was. Goes away when the work is sent back */
+  reviewedAt?: string
+  reviewedBy?: ID
+  /** Madar's owner, who received it and closed it */
+  receivedBy?: ID
   rating?: number // 1..5 quality rating given when the task is done
   ratedBy?: ID
   meetingId?: ID // came out of a meeting's minutes
