@@ -13,6 +13,7 @@ import type {
   ID,
   Meeting,
   Membership,
+  Role,
   OrgUnit,
   Task,
   User,
@@ -71,6 +72,8 @@ interface Actions {
 
   upsertMembership: (m: Membership) => void
   removeMembership: (userId: ID, companyId: ID) => void
+  /** from one company to another. Their open tasks go along, or stay behind with nobody on them */
+  moveMember: (userId: ID, from: ID, to: ID, opts: { role: Role; takeTasks: boolean }, actorId: ID) => void
 
   addTask: (t: Omit<Task, 'id' | 'createdAt' | 'comments'>, actorId: ID) => ID
   /** the same work for several people: each gets their own copy, to finish and be scored on alone */
@@ -230,6 +233,19 @@ export const useStore = create<State>()(
           }),
         removeMembership: (userId, companyId) =>
           set((s) => ({ memberships: s.memberships.filter((m) => !(m.userId === userId && m.companyId === companyId)) })),
+        moveMember: (userId, from, to, { role, takeTasks }, actorId) => {
+          const old = get().memberships.find((m) => m.userId === userId && m.companyId === from)
+          if (!old || from === to || get().memberships.some((m) => m.userId === userId && m.companyId === to)) return
+          // one change: whoever is in no company loses their sign-in, so there is never a moment in between
+          set((s) => ({ memberships: [...s.memberships.filter((m) => m !== old), { userId, companyId: to, role, title: old.title }] }))
+          for (const t of get().tasks.filter((x) => x.companyId === from && x.status !== 'done')) {
+            // they can't open the old company's tasks any more, so nothing there may keep waiting for them
+            if (t.assigneeId === userId)
+              get().updateTask(t.id, takeTasks ? { companyId: to, unitId: undefined, subtasks: t.subtasks.map((x) => ({ ...x, assigneeId: undefined })) } : { assigneeId: undefined }, actorId)
+            else if (t.subtasks.some((x) => x.assigneeId === userId && !x.done))
+              get().updateTask(t.id, { subtasks: t.subtasks.map((x) => (x.assigneeId === userId && !x.done ? { ...x, assigneeId: undefined } : x)) }, actorId)
+          }
+        },
 
         addTask: (t, actorId) => {
           const id = uid('t_')

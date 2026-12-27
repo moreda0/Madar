@@ -6,6 +6,7 @@ import { newInvite, resetPassword, teamAccess, useSync, downloadBackup, isOwnerR
 import { DEFAULT_WORKDAYS } from '../lib/performance'
 import { DEFAULT_TZ } from '../lib/shift'
 import { COMPANY_COLORS, DAY_NAMES, hexA, initialsOf, ROLE_LABEL, roleLabel, UNIT_LABEL, ink } from '../lib/utils'
+import { isOpenShift } from '../lib/shift'
 import { openTasksMessage, waLink, waNumber } from '../lib/whatsapp'
 import { Avatar, Empty, Overlay } from '../components/ui'
 import { Icon } from '../components/Icon'
@@ -199,6 +200,8 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
   const updateUser = useStore((s) => s.updateUser)
   const isOwner = useIsOwner()
   const [email, setEmail] = useState('')
+  const companies = useMyCompanies()
+  const [moving, setMoving] = useState<{ user: User; to: Company } | null>(null)
   const [adding, setAdding] = useState(false)
   const [pick, setPick] = useState('')
   const [name, setName] = useState('')
@@ -228,7 +231,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
       </div>
       <div className="tbl-wrap">
         <table className="tbl">
-          <thead><tr><th>الاسم</th>{isAdmin && <th>النوع</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
+          <thead><tr><th>الاسم</th>{isOwner && <th>الشركة</th>}{isAdmin && <th>النوع</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
           <tbody>
             {memberships.map((m) => {
               const u = users[m.userId]
@@ -236,6 +239,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
               return (
                 <tr key={m.userId}>
                   <td><span className="row" style={{ gap: 8 }}><Avatar user={u} size="sm" />{u?.name}{m.userId === me && <span className="muted"> (أنا)</span>}</span></td>
+                  {isOwner && <td><CompanyPick user={u} company={company} companies={companies} theirs={everyone.filter((x) => x.userId === m.userId).map((x) => x.companyId)} fixed={m.userId === me} onPick={(to) => setMoving({ user: u, to })} /></td>}
                   {isAdmin && (
                     <td><select className="select" style={{ minHeight: 36, minWidth: 90, padding: '6px 10px' }} value={u?.gender ?? 'm'} onChange={(e) => updateUser(m.userId, { gender: e.target.value as 'f' | 'm' })} aria-label={`نوع ${u?.name}`}>
                       <option value="m">ذكر</option>
@@ -294,6 +298,8 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
         <Icon name="whatsapp" size={12} />{' الزرار الأخضر جنب أي حد ليه رقم بيبعتله مهامه المفتوحة واتساب من رقمك انت.'}
       </div>
 
+      {moving && <MoveModal user={moving.user} from={company} to={moving.to} onClose={() => setMoving(null)} />}
+
       {adding && (
         <Overlay onClose={() => setAdding(false)} label="عضو جديد">
           <form
@@ -339,6 +345,80 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
         </Overlay>
       )}
     </div>
+  )
+}
+
+/** The person's company. Picking another one opens the move window, nothing changes before it is confirmed */
+function CompanyPick({ user, company, companies, theirs, fixed, onPick }: { user?: User; company: Company; companies: Company[]; theirs: ID[]; fixed: boolean; onPick: (to: Company) => void }) {
+  const others = companies.filter((c) => !theirs.includes(c.id))
+  const also = companies.filter((c) => c.id !== company.id && theirs.includes(c.id))
+  return (
+    <>
+      {fixed || !others.length ? <span style={{ whiteSpace: 'nowrap' }}>{company.short}</span> : (
+        <select className="select" style={{ minHeight: 36, minWidth: 120, padding: '6px 10px' }} value={company.id} onChange={(e) => { const to = others.find((c) => c.id === e.target.value); if (to) onPick(to) }} aria-label={`شركة ${user?.name}`}>
+          <option value={company.id}>{company.short}</option>
+          {others.map((c) => <option key={c.id} value={c.id}>{c.short}</option>)}
+        </select>
+      )}
+      {also.length > 0 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>وكمان في {also.map((c) => c.short).join('، ')}</div>}
+    </>
+  )
+}
+
+function MoveModal({ user, from, to, onClose }: { user: User; from: Company; to: Company; onClose: () => void }) {
+  const me = useStore((s) => s.currentUserId)!
+  const m = useStore((s) => s.memberships).find((x) => x.userId === user.id && x.companyId === from.id)
+  const open = useStore((s) => s.tasks).filter((t) => t.companyId === from.id && t.status !== 'done')
+  const checkedIn = useStore((s) => s.attendance).some((a) => a.userId === user.id && a.companyId === from.id && isOpenShift(a))
+  const upsert = useStore((s) => s.upsertMembership)
+  const move = useStore((s) => s.moveMember)
+  const toast = useUI((s) => s.toast)
+  const [both, setBoth] = useState(false)
+  const [takeTasks, setTakeTasks] = useState(true)
+  const [role, setRole] = useState<Role>(m?.role ?? 'employee')
+  const tasks = open.filter((t) => t.assigneeId === user.id).length
+  const steps = open.some((t) => t.assigneeId !== user.id && t.subtasks.some((x) => x.assigneeId === user.id && !x.done))
+  const choice = (on: boolean, pick: () => void, name: string, title: string, note: string) => (
+    <label className="row" style={{ gap: 10, alignItems: 'flex-start', cursor: 'pointer' }}>
+      <input type="radio" name={name} checked={on} onChange={pick} style={{ marginTop: 5 }} />
+      <span><span style={{ fontWeight: 600 }}>{title}</span><span className="muted" style={{ display: 'block', fontSize: 13 }}>{note}</span></span>
+    </label>
+  )
+
+  return (
+    <Overlay onClose={onClose} label="تغيير الشركة">
+      <form className="stack" style={{ gap: 16 }} onSubmit={(e) => {
+        e.preventDefault()
+        if (both) upsert({ userId: user.id, companyId: to.id, role, title: m?.title })
+        else move(user.id, from.id, to.id, { role, takeTasks }, me)
+        toast({ title: both ? `${user.name} بقى في ${from.short} و${to.short}` : `${user.name} اتنقل لـ ${to.short}`, tone: 'ok' })
+        onClose()
+      }}>
+        <h2>{user.name}: من {from.short} لـ {to.short}</h2>
+        <div className="stack" style={{ gap: 10 }} role="radiogroup" aria-label="النقل">
+          {choice(!both, () => setBoth(false), 'how', `يتنقل لـ ${to.short}`, `هيخرج من ${from.short}. حضوره ودرجاته ومهامه اللي خلصت هيفضلوا محفوظين هناك.`)}
+          {choice(both, () => setBoth(true), 'how', 'يشتغل في الاتنين', `هيفضل في ${from.short} زي ما هو، ويتضاف في ${to.short}.`)}
+        </div>
+        {!both && tasks > 0 && (
+          <div className="stack" style={{ gap: 10 }} role="radiogroup" aria-label="المهام المفتوحة">
+            <h3>مهامه المفتوحة ({tasks})</h3>
+            {choice(takeTasks, () => setTakeTasks(true), 'tasks', 'تتنقل معاه', `هتبقى مهام ${to.short}، ويكمل عليها عادي.`)}
+            {choice(!takeTasks, () => setTakeTasks(false), 'tasks', `تفضل في ${from.short}`, 'هتبقى من غير مسؤول لحد ما تديها لحد تاني.')}
+          </div>
+        )}
+        <label className="field"><span>صلاحيته في {to.short}</span>
+          <select className="select" value={role} onChange={(e) => setRole(e.target.value as Role)}>
+            {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r}>{ROLE_LABEL[r]}</option>)}
+          </select>
+        </label>
+        {!both && steps && <div className="muted" style={{ fontSize: 13 }}>عليه خطوات مفتوحة في مهام ناس تانية في {from.short}، وهترجع لأصحاب المهام.</div>}
+        {!both && checkedIn && <div style={{ fontSize: 13, color: 'var(--rose)' }}>هو مسجل حضور دلوقتي في {from.short}. الأحسن تنقله بعد ما يسجل انصراف.</div>}
+        <div className="row" style={{ justifyContent: 'flex-end' }}>
+          <button type="button" className="btn ghost" onClick={onClose}>إلغاء</button>
+          <button className="btn primary">{both ? 'ضيفه' : 'انقله'}</button>
+        </div>
+      </form>
+    </Overlay>
   )
 }
 

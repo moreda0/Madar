@@ -310,6 +310,21 @@ select t.ok('signed out everywhere', not exists (select 1 from auth.sessions s j
 select t.ok('others untouched', (select count(*) from auth.users where encrypted_password = 'old') = 2 and (select count(*) from auth.sessions) = 2);
 select t.ok('anon can''t', not has_function_privilege('anon', 'reset_password(text)', 'execute'));
 
+-- moving someone to another company (the app sends it as one batch): they never lose their sign-in, and their task follows
+begin;
+select t.as('owner');
+select t.ok('task to move', t.push('tasks', 'mv', '{"id":"mv","companyId":"c1","title":"x","creatorId":"u1","assigneeId":"u5","status":"todo","unitId":"o1","createdAt":"2026-12-01T00:00:00Z","comments":[],"subtasks":[{"id":"s","title":"s","done":false}]}') = 'ok');
+select t.ok('moved', not exists (select 1 from jsonb_array_elements(push_records(jsonb_build_array(
+  '{"kind":"memberships","id":"u5:c2","data":{"userId":"u5","companyId":"c2","role":"employee"}}'::jsonb,
+  jsonb_build_object('kind', 'memberships', 'id', 'u5:c1', 'data', t.get('memberships', 'u5:c1'), 'base', t.get('memberships', 'u5:c1'), 'deleted', true),
+  jsonb_build_object('kind', 'tasks', 'id', 'mv', 'data', t.get('tasks', 'mv') - 'unitId' || '{"companyId":"c2"}', 'base', t.get('tasks', 'mv'))))) r where not (r ->> 'ok')::boolean));
+select t.ok('task followed', t.get('tasks', 'mv') ->> 'companyId' = 'c2' and t.get('tasks', 'mv') ->> 'assigneeId' = 'u5' and not t.get('tasks', 'mv') ? 'unitId');
+select t.ok('left the old one', t.get('memberships', 'u5:c1') is null and t.get('memberships', 'u5:c2') is not null);
+reset role;
+select t.ok('still signed in', (select user_id is not null from workspace_members where email = 'peer@x.co'));
+rollback;
+set role authenticated;
+
 -- backups: the owner only, the same shape as the app's file, and old ones thin out
 set role authenticated;
 create function pg_temp.try(q text) returns text language plpgsql as $$ declare r text; begin execute q into r; return r; exception when others then return sqlerrm; end $$;

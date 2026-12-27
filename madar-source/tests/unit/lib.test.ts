@@ -218,6 +218,28 @@ describe('store', () => {
     s().updateTask(id, { subtasks: [...t().subtasks, { id: 'z', title: 'z', done: true }] }, 'other')
     expect(t().subtasks[2].own).toBe(true)
   })
+  it('moving someone to another company', () => {
+    const base = { companyId: 'c', title: 'T', description: '', status: 'todo' as const, priority: 'low' as const, creatorId: 'boss', remindBefore: 0, unitId: 'u' }
+    const setup = () => {
+      useStore.setState({ tasks: [], companies: [day, { ...day, id: 'd' }], memberships: [...memberships, { userId: 'boss', companyId: 'd', role: 'admin' }] })
+      const mine = s().addTask({ ...base, assigneeId: 'emp', subtasks: [{ id: 'a', title: 'a', done: false, assigneeId: 'other' }] }, 'boss')
+      const done = s().addTask({ ...base, status: 'done', assigneeId: 'emp', subtasks: [] }, 'boss')
+      const theirs = s().addTask({ ...base, assigneeId: 'other', subtasks: [{ id: 'b', title: 'b', done: false, assigneeId: 'emp' }] }, 'boss')
+      return [mine, done, theirs].map((id) => () => s().tasks.find((x) => x.id === id)!)
+    }
+    const inCo = () => s().memberships.filter((m) => m.userId === 'emp').map((m) => [m.companyId, m.role, m.unitId])
+    let [mine, done, theirs] = setup()
+    s().moveMember('emp', 'c', 'd', { role: 'manager', takeTasks: true }, 'boss')
+    expect(inCo()).toEqual([['d', 'manager', undefined]])
+    expect(mine()).toMatchObject({ companyId: 'd', assigneeId: 'emp', unitId: undefined })
+    expect(mine().subtasks[0].assigneeId).toBeUndefined()
+    expect(done()).toMatchObject({ companyId: 'c', assigneeId: 'emp' })
+    expect(theirs()).toMatchObject({ companyId: 'c', assigneeId: 'other' })
+    expect(theirs().subtasks[0].assigneeId).toBeUndefined()
+    ;[mine, done, theirs] = setup()
+    s().moveMember('emp', 'c', 'd', { role: 'employee', takeTasks: false }, 'boss')
+    expect(mine()).toMatchObject({ companyId: 'c', assigneeId: undefined, unitId: 'u' })
+  })
   it('a promotion waits for its date', () => {
     const p = { companyId: 'c', userId: 'emp', proposedBy: 'boss', toTitle: 'Lead', reason: 'x' }
     s().proposePromotion({ ...p, effectiveDate: '2999-01-01' }); s().decidePromotion(s().promotions[0].id, true, 'boss')
