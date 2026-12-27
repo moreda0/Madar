@@ -15,18 +15,22 @@ import type {
   Membership,
   Role,
   OrgUnit,
+  Post,
+  Receipt,
   Task,
   TaskTemplate,
   User,
 } from './types'
 import { isPeerWork, leadsOf, roleIn, stepOwners } from './access'
 import { kpiPeriodKey } from './performance'
+import { postStatus, workersOf } from './receipts'
+import { canAcceptPostpone, goodPostpone, postponeState, REASON_MIN } from './postpone'
 import { buildSeed } from './seed'
 import { settleSteps } from './steps'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
 import { kvDel, kvGet, saver } from './storage'
 import { templatesOf } from './templates'
-import { fmtDay, fmtShortDate, randomSecret, uid, STATUS_LABEL } from './utils'
+import { fmtDay, fmtShortDate, fmtTime, randomSecret, uid, STATUS_LABEL } from './utils'
 import { did } from './words'
 
 /**
@@ -49,6 +53,8 @@ export interface Data {
   promotions: Promotion[]
   meetings: Meeting[]
   leaves: Leave[]
+  posts: Post[]
+  receipts: Receipt[]
 }
 
 interface Session {
@@ -84,8 +90,21 @@ interface Actions {
   /** the same work for several people: each gets their own copy, to finish and be scored on alone */
   addTaskFor: (t: Omit<Task, 'id' | 'createdAt' | 'comments' | 'assigneeId'>, assigneeIds: ID[], actorId: ID) => ID[]
   updateTask: (id: ID, patch: Partial<Task>, actorId: ID) => void
+  /** the person doing it moves the deadline, with a reason. false = not allowed (lib/postpone.ts) */
+  postponeTask: (id: ID, to: string, reason: string, actorId: ID) => boolean
+  /** the reason is good: from now on the new deadline is the one that counts */
+  acceptPostpone: (id: ID, actorId: ID) => void
   removeTask: (id: ID) => void
   addComment: (taskId: ID, userId: ID, text: string) => void
+
+  /** the first time someone opens a task that is on them */
+  seeTask: (taskId: ID, userId: ID) => void
+
+  addPost: (p: Pick<Post, 'companyId' | 'title' | 'body' | 'toIds'>, authorId: ID) => ID
+  removePost: (id: ID) => void
+  confirmPost: (id: ID, userId: ID) => void
+  /** alerts whoever hasn't confirmed yet. Returns how many */
+  remindPost: (id: ID) => number
 
   notify: (n: Omit<AppNotification, 'id' | 'at' | 'read'> & { id?: ID }) => void
   markRead: (id: ID) => void
@@ -132,7 +151,7 @@ export type State = Data & Session & Actions
 
 export const emptyData = (): Data => ({
   users: [], companies: [], units: [], memberships: [], tasks: [], notifications: [], attendance: [], firedReminders: {},
-  kpis: [], ratings: [], reviews: [], promotions: [], meetings: [], leaves: [],
+  kpis: [], ratings: [], reviews: [], promotions: [], meetings: [], leaves: [], posts: [], receipts: [],
 })
 
 const todayKey = () => shiftOf({ workStart: '00:01', workEnd: '23:59', graceMinutes: 0 }, new Date()).day
@@ -207,6 +226,8 @@ export const useStore = create<State>()(
             promotions: s.promotions.filter((p) => p.companyId !== id),
             meetings: s.meetings.filter((m) => m.companyId !== id),
             leaves: s.leaves.filter((l) => l.companyId !== id),
+            posts: s.posts.filter((p) => p.companyId !== id),
+            receipts: s.receipts.filter((r) => r.companyId !== id),
           })),
         rotateQr: (id) => get().updateCompany(id, { qrSecret: randomSecret() }),
         saveTemplate: (companyId, t) => {
@@ -274,6 +295,8 @@ export const useStore = create<State>()(
           if (!before) return
           const next: Task = { ...before, ...patch }
           if (next.assigneeId !== before.assigneeId || next.companyId !== before.companyId) next.peer = isPeerWork(get(), actorId, next) || undefined
+          // a date set by whoever runs the task, or a new person on it, settles what was put off before
+          if (next.dueAt !== before.dueAt || next.assigneeId !== before.assigneeId) next.agreedDue = undefined
           if (patch.subtasks || next.companyId !== before.companyId) next.subtasks = settleSteps(get(), actorId, before, next, new Date().toISOString())
           if (patch.status && patch.status !== before.status) {
             const now = new Date().toISOString()
@@ -302,8 +325,27 @@ export const useStore = create<State>()(
             )
           }
         },
+        postponeTask: (id, to, reason, actorId) => {
+          const t = get().tasks.find((x) => x.id === id)
+          const why = reason.trim()
+          const can = t && postponeState(get(), actorId, t)
+          if (!t?.dueAt || !can || can.late || !can.left || why.length < REASON_MIN || !goodPostpone(t.dueAt, to)) return false
+          const entry = { id: uid('pp_'), by: actorId, at: new Date().toISOString(), from: t.dueAt, to, reason: why }
+          set((s) => ({ tasks: s.tasks.map((x) => (x.id === id ? { ...x, dueAt: to, agreedDue: x.agreedDue ?? x.dueAt, postpones: [...(x.postpones ?? []), entry] } : x)) }))
+          const tell = roleIn(get().memberships, t.creatorId, t.companyId) ? [t.creatorId] : leadsOf(get(), actorId, t.companyId)
+          tell.filter((w) => w !== actorId).forEach((w) =>
+            push({ userId: w, companyId: t.companyId, kind: 'status', title: `${nameOf(actorId)} ${did(userOf(actorId), 'أجّلت', 'أجّل')} مهمة لـ ${fmtDay(to)} ${fmtTime(to)}`, body: `${t.title} · السبب: ${why}`, taskId: id }),
+          )
+          return true
+        },
+        acceptPostpone: (id, actorId) => {
+          const t = get().tasks.find((x) => x.id === id)
+          if (!t || !canAcceptPostpone(get(), actorId, t)) return
+          set((s) => ({ tasks: s.tasks.map((x) => (x.id === id ? { ...x, agreedDue: undefined, postpones: x.postpones?.map((p) => (p.okBy || p.by !== x.assigneeId ? p : { ...p, okBy: actorId })) } : x)) }))
+          if (t.assigneeId) push({ userId: t.assigneeId, companyId: t.companyId, kind: 'status', title: `${nameOf(actorId)} ${did(userOf(actorId), 'قبلت', 'قبل')} سبب التأجيل`, body: `${t.title} · الميعاد الجديد هو اللي بيتحسب`, taskId: id })
+        },
         removeTask: (id) =>
-          set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), notifications: s.notifications.filter((n) => n.taskId !== id) })),
+          set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), notifications: s.notifications.filter((n) => n.taskId !== id), receipts: s.receipts.filter((r) => r.taskId !== id) })),
         addComment: (taskId, userId, text) => {
           const c: Comment = { id: uid('cm_'), userId, text, at: new Date().toISOString() }
           const task = get().tasks.find((t) => t.id === taskId)
@@ -314,6 +356,43 @@ export const useStore = create<State>()(
           watchers.forEach((w) =>
             push({ userId: w, companyId: task.companyId, kind: 'comment', title: `${nameOf(userId)} ${did(userOf(userId), 'علّقت', 'علّق')} على "${task.title}"`, body: text, taskId }),
           )
+        },
+
+        seeTask: (taskId, userId) => {
+          const t = get().tasks.find((x) => x.id === taskId)
+          const id = `${taskId}:${userId}`
+          if (!t || t.creatorId === userId || !workersOf(t).includes(userId) || get().receipts.some((r) => r.id === id)) return
+          set((s) => ({ receipts: [...s.receipts, { id, companyId: t.companyId, userId, taskId, byId: t.creatorId, at: new Date().toISOString() }] }))
+        },
+
+        addPost: (p, authorId) => {
+          const id = uid('ps_')
+          const post: Post = { ...p, toIds: [...new Set(p.toIds)].filter((u) => u !== authorId), id, authorId, at: new Date().toISOString() }
+          set((s) => ({ posts: [post, ...s.posts] }))
+          post.toIds.forEach((u) =>
+            push({ userId: u, companyId: p.companyId, kind: 'system', title: `إعلان من ${nameOf(authorId)}، اقراه وأكّد`, body: p.title, postId: id }),
+          )
+          return id
+        },
+        removePost: (id) =>
+          set((s) => ({ posts: s.posts.filter((p) => p.id !== id), receipts: s.receipts.filter((r) => r.postId !== id), notifications: s.notifications.filter((n) => n.postId !== id) })),
+        confirmPost: (id, userId) => {
+          const p = get().posts.find((x) => x.id === id)
+          const rid = `${id}:${userId}`
+          if (!p?.toIds.includes(userId) || get().receipts.some((r) => r.id === rid)) return
+          set((s) => ({
+            receipts: [...s.receipts, { id: rid, companyId: p.companyId, userId, postId: id, byId: p.authorId, at: new Date().toISOString() }],
+            notifications: s.notifications.map((n) => (n.postId === id && n.userId === userId && !n.read ? { ...n, read: true } : n)),
+          }))
+        },
+        remindPost: (id) => {
+          const p = get().posts.find((x) => x.id === id)
+          if (!p) return 0
+          const { waiting } = postStatus(get(), p)
+          if (!waiting.length) return 0
+          set((s) => ({ posts: s.posts.map((x) => (x.id === id ? { ...x, remindedAt: new Date().toISOString() } : x)) }))
+          waiting.forEach((u) => push({ userId: u, companyId: p.companyId, kind: 'system', title: 'إعلان مستني تأكيدك إنك قريته', body: p.title, postId: id }))
+          return waiting.length
         },
 
         notify: push,
@@ -512,14 +591,19 @@ interface UI {
   newTask: null | { companyId?: ID; dueAt?: string; status?: Task['status']; title?: string; priority?: Task['priority']; assigneeId?: ID; templateId?: ID }
   /** the templates window. draft = opened to save this one */
   templates: null | { companyId?: ID; draft?: TaskTemplate }
+  openPostId: ID | null
+  /** the window for saying several tasks at once */
+  voice: boolean
   toasts: Toast[]
   /** word = has to be typed first, for things that remove a lot */
   confirmReq: null | { message: string; word?: string; resolve: (ok: boolean) => void }
   setCompanyFilter: (c: ID | 'all') => void
   openTask: (id: ID | null) => void
+  openPost: (id: ID | null) => void
   openNewTask: (preset?: UI['newTask']) => void
   closeNewTask: () => void
   openTemplates: (at: UI['templates']) => void
+  openVoice: (on: boolean) => void
   toast: (t: Omit<Toast, 'id'>) => void
   dismissToast: (id: string) => void
   ask: (message: string, word?: string) => Promise<boolean>
@@ -528,15 +612,19 @@ interface UI {
 export const useUI = create<UI>()((set) => ({
   companyFilter: 'all',
   openTaskId: null,
+  openPostId: null,
   newTask: null,
   templates: null,
+  voice: false,
   toasts: [],
   confirmReq: null,
   setCompanyFilter: (c) => set({ companyFilter: c }),
   openTask: (id) => set({ openTaskId: id }),
+  openPost: (id) => set({ openPostId: id }),
   openNewTask: (preset) => set({ newTask: preset ?? {} }),
   closeNewTask: () => set({ newTask: null }),
   openTemplates: (at) => set({ templates: at }),
+  openVoice: (on) => set({ voice: on }),
   toast: (t) => {
     const id = uid('toast_')
     set((s) => ({ toasts: [...s.toasts, { ...t, id }].slice(-4) }))

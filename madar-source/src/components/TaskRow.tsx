@@ -2,6 +2,7 @@ import type { Task } from '../lib/types'
 import { useStore, useUI } from '../lib/store'
 import { canWorkOn, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, PRIORITY_COLOR, PRIORITY_LABEL } from '../lib/utils'
+import { seenList } from '../lib/receipts'
 import { Avatar } from './ui'
 import { Icon } from './Icon'
 
@@ -17,6 +18,8 @@ export function TaskRow({ task, showCompany = true }: { task: Task; showCompany?
   const done = task.status === 'done'
   const subDone = task.subtasks.filter((s) => s.done).length
   const color = company?.color ?? '#8B4CA8'
+  // whoever is doing it: opened, or not yet. Nothing to say once the work has started moving
+  const seen = useStore((s) => { const x = task.status === 'todo' && task.assigneeId !== me ? seenList(s, me, task).find((y) => y.userId === task.assigneeId) : undefined; return x && (x.at ? 'yes' : 'no') })
 
   return (
     <div className={`task-row ${done ? 'done' : ''}`} onClick={() => openTask(task.id)} role="group" aria-label={task.title}>
@@ -46,6 +49,11 @@ export function TaskRow({ task, showCompany = true }: { task: Task; showCompany?
           {task.comments.length > 0 && (
             <span>
               <Icon name="comment" size={12} style={{ verticalAlign: '-2px' }} /> <span className="num">{task.comments.length}</span>
+            </span>
+          )}
+          {seen && (
+            <span style={{ color: seen === 'yes' ? 'var(--green-2)' : undefined }}>
+              <Icon name="eye" size={13} style={{ verticalAlign: '-2px' }} /> {seen === 'yes' ? 'اتشافت' : 'لسه ما اتشافتش'}
             </span>
           )}
         </span>

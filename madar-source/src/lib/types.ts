@@ -102,6 +102,18 @@ export interface Comment {
   at: string
 }
 
+/** One time the person doing a task put its deadline off */
+export interface Postpone {
+  id: ID
+  by: ID
+  at: string
+  from: string // ISO, the deadline before
+  to: string // ISO
+  reason: string
+  /** who accepted the reason */
+  okBy?: ID
+}
+
 export interface Task {
   id: ID
   companyId: ID
@@ -113,6 +125,9 @@ export interface Task {
   creatorId: ID
   unitId?: ID
   dueAt?: string // ISO
+  /** the deadline before it was put off, while the reason isn't accepted: the score goes by it (lib/postpone.ts). The server decides it */
+  agreedDue?: string
+  postpones?: Postpone[]
   remindBefore: number // minutes, 0 = none
   subtasks: Subtask[]
   comments: Comment[]
@@ -146,8 +161,34 @@ export interface AppNotification {
   title: string
   body: string
   taskId?: ID
+  postId?: ID
   at: string
   read: boolean
+}
+
+/** An announcement to people of one company. Each of them has to confirm reading it */
+export interface Post {
+  id: ID
+  companyId: ID
+  authorId: ID
+  title: string
+  body: string
+  /** fixed when it's sent: whoever joins later isn't asked */
+  toIds: ID[]
+  at: string
+  remindedAt?: string
+}
+
+/** One person opened a task that is on them (taskId), or confirmed reading an announcement (postId). id = "<task or post>:<person>" */
+export interface Receipt {
+  id: ID
+  companyId: ID
+  userId: ID
+  taskId?: ID
+  postId?: ID
+  /** who asked for the task, or sent the announcement: they see it */
+  byId: ID
+  at: string
 }
 
 export interface AttendanceRecord {
