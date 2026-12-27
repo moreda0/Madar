@@ -250,6 +250,56 @@ select t.as('peer'), t.ok('out at once', (select count(*) from records) = 0 and 
 do $$ begin perform t.push('tasks', 't2', '{"id":"t2"}'); raise 'x'; exception when insufficient_privilege then null; end $$;
 select t.as('admin'), t.ok('can come back', t.push('memberships', 'u5:c1', '{"userId":"u5","companyId":"c1","role":"employee"}') = 'ok');
 select t.as('peer'), t.ok('the same account needs no new code', claim_workspace() = 'member');
+-- announcements: general managers only, inside their company, and everyone confirms for themselves
+begin;
+select t.as('emp'), t.ok('an employee can''t announce', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u4","title":"x","toIds":["u5"]}') = 'forbidden');
+select t.as('lead'), t.ok('nor a manager', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u3","title":"x","toIds":["u4"]}') = 'forbidden');
+select t.as('admin'), t.ok('not in another company', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c2","authorId":"u2","title":"x","toIds":["u6"]}') = 'forbidden');
+select t.ok('not to people outside it', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u2","title":"x","toIds":["u4","u6"]}') = 'not-in-company');
+select t.ok('not in someone''s name', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u1","title":"x","toIds":["u4"]}') = 'forbidden');
+select t.ok('needs words and people', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u2","title":" ","toIds":["u4"]}') = 'bad-post' and t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u2","title":"x","toIds":[]}') = 'bad-post');
+select t.ok('sent', t.push('posts', 'ps1', '{"id":"ps1","companyId":"c1","authorId":"u2","title":"Hours","body":"9 to 5","toIds":["u3","u4"],"at":"2099-01-01T00:00:00Z"}') = 'ok');
+select t.ok('never in the future', (t.get('posts', 'ps1') ->> 'at')::timestamptz <= now());
+select t.ok('its alert', t.push('notifications', 'pn1', '{"id":"pn1","userId":"u4","companyId":"c1","kind":"system","title":"x","body":"x","postId":"ps1","read":false}') = 'ok');
+select t.ok('the words stay', t.edit('posts', 'ps1', '{"title":"Other"}') = 'forbidden' and t.edit('posts', 'ps1', '{"toIds":["u3","u4","u5"]}') = 'forbidden');
+select t.ok('a reminder is noted', t.edit('posts', 'ps1', '{"remindedAt":"2099-01-01T00:00:00Z"}') = 'ok' and (t.get('posts', 'ps1') ->> 'remindedAt')::timestamptz <= now());
+select t.ok('nobody confirms for another', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4","userId":"u4","postId":"ps1"}') = 'forbidden');
+select t.as('peer'), t.ok('not sent to them', t.sees('posts') = '' and t.push('receipts', 'ps1:u5', '{"id":"ps1:u5","userId":"u5","postId":"ps1"}') = 'forbidden');
+select t.as('other'), t.ok('other company', t.sees('posts') = '');
+select t.as('emp'), t.ok('sees it', t.sees('posts') = 'ps1');
+select t.ok('own id only', t.push('receipts', 'ps1:u3', '{"id":"ps1:u3","userId":"u3","postId":"ps1"}') = 'bad-id');
+select t.ok('confirms', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4","userId":"u3","companyId":"c2","byId":"u4","postId":"ps1","at":"2020-01-01T00:00:00Z"}') = 'ok');
+select t.ok('the server fills it in', t.get('receipts', 'ps1:u4') - 'at' = '{"id":"ps1:u4","userId":"u4","companyId":"c1","byId":"u2","postId":"ps1"}');
+select t.ok('not before it was sent', (t.get('receipts', 'ps1:u4') ->> 'at')::timestamptz >= (t.get('posts', 'ps1') ->> 'at')::timestamptz);
+create temp table first_at on commit drop as select t.get('receipts', 'ps1:u4') d;
+select t.ok('once', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4","userId":"u4","postId":"ps1"}') = 'ok' and t.get('receipts', 'ps1:u4') = (select d from first_at));
+select t.ok('and for good', t.push('receipts', 'ps1:u4', t.get('receipts', 'ps1:u4'), t.get('receipts', 'ps1:u4'), true) = 'forbidden');
+select t.as('admin'), t.ok('the sender sees who confirmed', t.sees('receipts') = 'ps1:u4');
+select t.as('other'), t.ok('other company sees nothing', t.sees('receipts') = '');
+select t.as('emp'), t.ok('can''t remove it', t.push('posts', 'ps1', t.get('posts', 'ps1'), t.get('posts', 'ps1'), true) = 'forbidden');
+
+-- opening a task: only by whoever has work in it, seen by whoever asked for it and whoever leads them
+select t.ok('opened', t.push('receipts', 't1:u4', '{"id":"t1:u4","userId":"u4","taskId":"t1"}') = 'ok' and t.get('receipts', 't1:u4') ->> 'byId' = 'u2');
+select t.ok('not a task of others', t.push('receipts', 't2:u4', '{"id":"t2:u4","userId":"u4","taskId":"t2"}') = 'forbidden');
+select t.ok('not one that isn''t there', t.push('receipts', 'nope:u4', '{"id":"nope:u4","userId":"u4","taskId":"nope"}') = 'forbidden');
+select t.ok('asks a colleague', t.push('tasks', 'sn1', '{"id":"sn1","companyId":"c1","title":"x","creatorId":"u4","assigneeId":"u5","status":"todo","subtasks":[],"comments":[],"createdAt":"2026-12-01T00:00:00Z"}') = 'ok');
+select t.ok('own request isn''t "opened"', t.push('receipts', 'sn1:u4', '{"id":"sn1:u4","userId":"u4","taskId":"sn1"}') = 'forbidden');
+select t.as('peer'), t.ok('the colleague opens it', t.push('receipts', 'sn1:u5', '{"id":"sn1:u5","userId":"u5","taskId":"sn1"}') = 'ok');
+select t.ok('and sees only their own', t.sees('receipts') = 'sn1:u5');
+select t.as('emp'), t.ok('whoever asked sees it', t.sees('receipts') = 'ps1:u4,sn1:u5,t1:u4');
+select t.as('lead'), t.ok('a manager sees their team', t.sees('receipts') = 'ps1:u4,t1:u4');
+select t.as('admin'), t.ok('step owner', t.push('tasks', 'sn2', '{"id":"sn2","companyId":"c1","title":"x","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[{"id":"a","title":"a","done":false,"assigneeId":"u5"}],"comments":[],"createdAt":"2026-12-01T00:00:00Z"}') = 'ok');
+select t.as('peer'), t.ok('opens it too', t.push('receipts', 'sn2:u5', '{"id":"sn2:u5","userId":"u5","taskId":"sn2"}') = 'ok');
+
+-- what goes with them
+select t.as('admin'), t.ok('remove the task', t.push('tasks', 'sn2', t.get('tasks', 'sn2'), t.get('tasks', 'sn2'), true) = 'ok' and t.get('receipts', 'sn2:u5') is null);
+select t.ok('remove the announcement', t.push('posts', 'ps1', t.get('posts', 'ps1'), t.get('posts', 'ps1'), true) = 'ok' and t.get('receipts', 'ps1:u4') is null and t.get('receipts', 't1:u4') is not null);
+select t.ok('the app removes both at once', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4"}', '{"id":"ps1:u4"}', true) = 'ok');
+reset role;
+select t.ok('its alert went too', (select deleted from records where kind = 'notifications' and id = 'pn1'));
+rollback;
+set role authenticated;
+
 select t.as('admin'), t.ok('regenerate cuts access', length(new_invite('lead@x.co')) = 8);
 select t.as('lead'), t.ok('cut', claim_workspace() = 'needs-code' and (select count(*) from records) = 0);
 

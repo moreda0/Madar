@@ -9,6 +9,7 @@ import { isComplex, localAssistant, type AssistantData } from '../../src/lib/ass
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
 import { dailyText, dayEnded } from '../../src/lib/daily'
+import { pendingPosts, postStatus, SEEN_SINCE, seenList } from '../../src/lib/receipts'
 import { did } from '../../src/lib/words'
 import { canTickStep } from '../../src/lib/steps'
 import { cleanTemplate, dueIn, fromTemplate, moveSteps, STARTERS, templatesOf, toTemplate, workDaysBetween } from '../../src/lib/templates'
@@ -505,5 +506,54 @@ describe('monthly Excel report', () => {
     expect(reportMonths(d, 'c', now)).toEqual(['2026-12', '2026-11'])
     expect(defaultReportMonth(['2027-01', '2026-12'], new Date(2027, 0, 3))).toBe('2026-12')
     expect(defaultReportMonth(['2026-12', '2026-11'], now)).toBe('2026-12')
+  })
+})
+
+describe('"seen" on tasks and announcements that need confirming', () => {
+  const user = (id: string): User => ({ id, name: id, initials: id })
+  const member = (userId: string, role: Membership['role'], unitId?: string, companyId = 'c'): Membership => ({ userId, companyId, role, unitId })
+  beforeEach(() => useStore.setState({
+    ...emptyData(), companies: [day, { ...day, id: 'c2' }], users: ['boss', 'lead', 'emp', 'peer'].map(user),
+    units: [{ id: 'un', companyId: 'c', parentId: null, type: 'team', name: 'T' }],
+    memberships: [member('boss', 'admin'), member('lead', 'manager', 'un'), member('emp', 'employee', 'un'), member('peer', 'employee')],
+  }))
+  const s = () => useStore.getState()
+  const work = (over: Partial<Task> = {}) => s().addTask({ companyId: 'c', title: 'x', description: '', status: 'todo', priority: 'medium', creatorId: 'boss', assigneeId: 'emp', remindBefore: 0, subtasks: [], ...over }, over.creatorId ?? 'boss')
+  const task = (id: string) => s().tasks.find((t) => t.id === id)!
+
+  it('keeps the first time, for whoever has work in the task only', () => {
+    const id = work({ subtasks: [{ id: 'a', title: 'a', done: false, assigneeId: 'peer' }] })
+    for (const u of ['boss', 'lead', 'emp', 'emp']) s().seeTask(id, u)
+    expect(s().receipts.map((r) => r.id)).toEqual([`${id}:emp`])
+    expect(seenList(s(), 'boss', task(id)).map((x) => [x.userId, !!x.at])).toEqual([['emp', true], ['peer', false]])
+  })
+  it('tells whoever asked and whoever leads them, nobody else', () => {
+    const id = work()
+    expect(seenList(s(), 'lead', task(id))).toHaveLength(1)
+    expect(seenList(s(), 'emp', task(id))).toHaveLength(0)
+    const asked = work({ creatorId: 'emp', assigneeId: 'peer' })
+    expect(seenList(s(), 'emp', task(asked))).toHaveLength(1)
+    expect(seenList(s(), 'lead', task(asked))).toHaveLength(0)
+  })
+  it('says nothing about older tasks nobody was watching', () => {
+    const old = { ...task(work()), createdAt: new Date(Date.parse(SEEN_SINCE) - 1000).toISOString() }
+    expect(seenList(s(), 'boss', old)).toHaveLength(0)
+  })
+  it('an announcement waits for each person, and only the rest are reminded', () => {
+    const id = s().addPost({ companyId: 'c', title: 'T', body: '', toIds: ['boss', 'lead', 'emp', 'peer'] }, 'boss')
+    expect(s().posts[0].toIds).toEqual(['lead', 'emp', 'peer'])
+    expect(s().notifications).toHaveLength(3)
+    s().confirmPost(id, 'emp')
+    s().confirmPost(id, 'boss') // not asked
+    expect(s().notifications.find((n) => n.userId === 'emp')!.read).toBe(true)
+    expect(pendingPosts(s(), 'emp')).toHaveLength(0)
+    expect(pendingPosts(s(), 'peer')).toHaveLength(1)
+    expect(s().remindPost(id)).toBe(2)
+    expect(s().notifications.filter((n) => n.userId === 'emp')).toHaveLength(1)
+    s().removeMembership('peer', 'c')
+    expect(pendingPosts(s(), 'peer')).toHaveLength(0)
+    expect(postStatus(s(), s().posts[0])).toMatchObject({ read: [{ userId: 'emp' }], waiting: ['lead'] })
+    s().removePost(id)
+    expect([s().posts, s().receipts, s().notifications]).toEqual([[], [], []])
   })
 })

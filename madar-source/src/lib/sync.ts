@@ -19,7 +19,7 @@ import { initialsOf, uid } from './utils'
  * back to what the server has. Changes from other devices arrive over realtime.
  */
 
-export const COLLECTIONS = ['users', 'companies', 'units', 'memberships', 'tasks', 'notifications', 'attendance', 'kpis', 'ratings', 'reviews', 'promotions', 'meetings', 'leaves'] as const
+export const COLLECTIONS = ['users', 'companies', 'units', 'memberships', 'tasks', 'notifications', 'attendance', 'kpis', 'ratings', 'reviews', 'promotions', 'meetings', 'leaves', 'posts', 'receipts'] as const
 type Kind = (typeof COLLECTIONS)[number]
 type Item = Record<string, unknown>
 interface Row { kind: Kind; id: string; data: Item; deleted: boolean; updated_at?: string }
@@ -700,7 +700,7 @@ async function undoRefused(rows: { kind: Kind; id: string; reason: string }[]) {
   }
   for (const r of back) versions.delete(rowKey(r))
   applyRemote(back)
-  const shown = rows.filter((r) => r.kind !== 'notifications')
+  const shown = rows.filter((r) => r.kind !== 'notifications' && r.kind !== 'receipts')
   if (shown.length) useUI.getState().toast({ title: 'فيه تعديل متحفظش', body: (REFUSED[shown[0].reason] && (REFUSED[shown[0].reason])) ?? 'السيرفر مقبلش التعديل، فرجعناه زي ما كان', tone: 'warn' })
 }
 

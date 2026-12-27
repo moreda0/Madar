@@ -15,12 +15,15 @@ import type {
   Membership,
   Role,
   OrgUnit,
+  Post,
+  Receipt,
   Task,
   TaskTemplate,
   User,
 } from './types'
 import { isPeerWork, leadsOf, roleIn, stepOwners } from './access'
 import { kpiPeriodKey } from './performance'
+import { postStatus, workersOf } from './receipts'
 import { buildSeed } from './seed'
 import { settleSteps } from './steps'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
@@ -49,6 +52,8 @@ export interface Data {
   promotions: Promotion[]
   meetings: Meeting[]
   leaves: Leave[]
+  posts: Post[]
+  receipts: Receipt[]
 }
 
 interface Session {
@@ -86,6 +91,15 @@ interface Actions {
   updateTask: (id: ID, patch: Partial<Task>, actorId: ID) => void
   removeTask: (id: ID) => void
   addComment: (taskId: ID, userId: ID, text: string) => void
+
+  /** the first time someone opens a task that is on them */
+  seeTask: (taskId: ID, userId: ID) => void
+
+  addPost: (p: Pick<Post, 'companyId' | 'title' | 'body' | 'toIds'>, authorId: ID) => ID
+  removePost: (id: ID) => void
+  confirmPost: (id: ID, userId: ID) => void
+  /** alerts whoever hasn't confirmed yet. Returns how many */
+  remindPost: (id: ID) => number
 
   notify: (n: Omit<AppNotification, 'id' | 'at' | 'read'> & { id?: ID }) => void
   markRead: (id: ID) => void
@@ -132,7 +146,7 @@ export type State = Data & Session & Actions
 
 export const emptyData = (): Data => ({
   users: [], companies: [], units: [], memberships: [], tasks: [], notifications: [], attendance: [], firedReminders: {},
-  kpis: [], ratings: [], reviews: [], promotions: [], meetings: [], leaves: [],
+  kpis: [], ratings: [], reviews: [], promotions: [], meetings: [], leaves: [], posts: [], receipts: [],
 })
 
 const todayKey = () => shiftOf({ workStart: '00:01', workEnd: '23:59', graceMinutes: 0 }, new Date()).day
@@ -207,6 +221,8 @@ export const useStore = create<State>()(
             promotions: s.promotions.filter((p) => p.companyId !== id),
             meetings: s.meetings.filter((m) => m.companyId !== id),
             leaves: s.leaves.filter((l) => l.companyId !== id),
+            posts: s.posts.filter((p) => p.companyId !== id),
+            receipts: s.receipts.filter((r) => r.companyId !== id),
           })),
         rotateQr: (id) => get().updateCompany(id, { qrSecret: randomSecret() }),
         saveTemplate: (companyId, t) => {
@@ -303,7 +319,7 @@ export const useStore = create<State>()(
           }
         },
         removeTask: (id) =>
-          set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), notifications: s.notifications.filter((n) => n.taskId !== id) })),
+          set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), notifications: s.notifications.filter((n) => n.taskId !== id), receipts: s.receipts.filter((r) => r.taskId !== id) })),
         addComment: (taskId, userId, text) => {
           const c: Comment = { id: uid('cm_'), userId, text, at: new Date().toISOString() }
           const task = get().tasks.find((t) => t.id === taskId)
@@ -314,6 +330,43 @@ export const useStore = create<State>()(
           watchers.forEach((w) =>
             push({ userId: w, companyId: task.companyId, kind: 'comment', title: `${nameOf(userId)} ${did(userOf(userId), 'علّقت', 'علّق')} على "${task.title}"`, body: text, taskId }),
           )
+        },
+
+        seeTask: (taskId, userId) => {
+          const t = get().tasks.find((x) => x.id === taskId)
+          const id = `${taskId}:${userId}`
+          if (!t || t.creatorId === userId || !workersOf(t).includes(userId) || get().receipts.some((r) => r.id === id)) return
+          set((s) => ({ receipts: [...s.receipts, { id, companyId: t.companyId, userId, taskId, byId: t.creatorId, at: new Date().toISOString() }] }))
+        },
+
+        addPost: (p, authorId) => {
+          const id = uid('ps_')
+          const post: Post = { ...p, toIds: [...new Set(p.toIds)].filter((u) => u !== authorId), id, authorId, at: new Date().toISOString() }
+          set((s) => ({ posts: [post, ...s.posts] }))
+          post.toIds.forEach((u) =>
+            push({ userId: u, companyId: p.companyId, kind: 'system', title: `إعلان من ${nameOf(authorId)}، اقراه وأكّد`, body: p.title, postId: id }),
+          )
+          return id
+        },
+        removePost: (id) =>
+          set((s) => ({ posts: s.posts.filter((p) => p.id !== id), receipts: s.receipts.filter((r) => r.postId !== id), notifications: s.notifications.filter((n) => n.postId !== id) })),
+        confirmPost: (id, userId) => {
+          const p = get().posts.find((x) => x.id === id)
+          const rid = `${id}:${userId}`
+          if (!p?.toIds.includes(userId) || get().receipts.some((r) => r.id === rid)) return
+          set((s) => ({
+            receipts: [...s.receipts, { id: rid, companyId: p.companyId, userId, postId: id, byId: p.authorId, at: new Date().toISOString() }],
+            notifications: s.notifications.map((n) => (n.postId === id && n.userId === userId && !n.read ? { ...n, read: true } : n)),
+          }))
+        },
+        remindPost: (id) => {
+          const p = get().posts.find((x) => x.id === id)
+          if (!p) return 0
+          const { waiting } = postStatus(get(), p)
+          if (!waiting.length) return 0
+          set((s) => ({ posts: s.posts.map((x) => (x.id === id ? { ...x, remindedAt: new Date().toISOString() } : x)) }))
+          waiting.forEach((u) => push({ userId: u, companyId: p.companyId, kind: 'system', title: 'إعلان مستني تأكيدك إنك قريته', body: p.title, postId: id }))
+          return waiting.length
         },
 
         notify: push,
@@ -512,11 +565,13 @@ interface UI {
   newTask: null | { companyId?: ID; dueAt?: string; status?: Task['status']; title?: string; priority?: Task['priority']; assigneeId?: ID; templateId?: ID }
   /** the templates window. draft = opened to save this one */
   templates: null | { companyId?: ID; draft?: TaskTemplate }
+  openPostId: ID | null
   toasts: Toast[]
   /** word = has to be typed first, for things that remove a lot */
   confirmReq: null | { message: string; word?: string; resolve: (ok: boolean) => void }
   setCompanyFilter: (c: ID | 'all') => void
   openTask: (id: ID | null) => void
+  openPost: (id: ID | null) => void
   openNewTask: (preset?: UI['newTask']) => void
   closeNewTask: () => void
   openTemplates: (at: UI['templates']) => void
@@ -528,12 +583,14 @@ interface UI {
 export const useUI = create<UI>()((set) => ({
   companyFilter: 'all',
   openTaskId: null,
+  openPostId: null,
   newTask: null,
   templates: null,
   toasts: [],
   confirmReq: null,
   setCompanyFilter: (c) => set({ companyFilter: c }),
   openTask: (id) => set({ openTaskId: id }),
+  openPost: (id) => set({ openPostId: id }),
   openNewTask: (preset) => set({ newTask: preset ?? {} }),
   closeNewTask: () => set({ newTask: null }),
   openTemplates: (at) => set({ templates: at }),

@@ -22,6 +22,8 @@ const KIND: Record<NotificationKind, { icon: string; color: string; label: strin
   system: { icon: 'sparkle', color: '#8E3F79', label: 'النظام' },
 }
 
+const POST = { icon: 'megaphone', color: '#8B4CA8', label: 'إعلان' }
+
 export function Notifications() {
   const me = useStore((s) => s.currentUserId)!
   const isOwner = useIsOwner()
@@ -31,6 +33,7 @@ export function Notifications() {
   const markAllRead = useStore((s) => s.markAllRead)
   const clearRead = useStore((s) => s.clearRead)
   const openTask = useUI((s) => s.openTask)
+  const openPost = useUI((s) => s.openPost)
   const filter = useUI((s) => s.companyFilter)
   const companies = useCompanyMap()
   const [onlyUnread, setOnlyUnread] = useState(false)
@@ -61,7 +64,7 @@ export function Notifications() {
           <section key={g.t} className="stack">
             <h3 className="muted">{g.t}</h3>
             {g.items.map((n) => {
-              const k = KIND[n.kind]
+              const k = n.postId ? POST : KIND[n.kind]
               const c = n.companyId ? companies[n.companyId] : undefined
               return (
                 <button
@@ -71,6 +74,7 @@ export function Notifications() {
                   onClick={() => {
                     markRead(n.id)
                     if (n.taskId) openTask(n.taskId)
+                    if (n.postId) openPost(n.postId)
                   }}
                 >
                   <span style={{ width: 40, height: 40, borderRadius: 13, display: 'grid', placeItems: 'center', background: `${k.color}22`, color: k.color, flex: 'none' }}>

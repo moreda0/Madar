@@ -12,6 +12,7 @@ import { isBlocked, useIsOwner, useSync } from './lib/sync'
 // the first two screens come with the app; the rest load when opened (and the service worker keeps them)
 const Attendance = lazy(() => import('./pages/Attendance').then((m) => ({ default: m.Attendance })))
 const Notifications = lazy(() => import('./pages/Notifications').then((m) => ({ default: m.Notifications })))
+const Announcements = lazy(() => import('./pages/Announcements').then((m) => ({ default: m.Announcements })))
 const Org = lazy(() => import('./pages/Org').then((m) => ({ default: m.Org })))
 const Settings = lazy(() => import('./pages/Settings').then((m) => ({ default: m.Settings })))
 const Performance = lazy(() => import('./pages/Performance').then((m) => ({ default: m.Performance })))
@@ -46,6 +47,7 @@ export default function App() {
           <Route path="meetings" element={<Meetings />} />
           <Route path="attendance" element={<Attendance />} />
           <Route path="notifications" element={<Notifications />} />
+          <Route path="announcements" element={<Announcements />} />
           <Route path="performance" element={<Performance />} />
           <Route path="org" element={<Org />} />
           <Route path="settings" element={<OwnerOnly><Settings /></OwnerOnly>} />

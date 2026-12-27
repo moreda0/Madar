@@ -1,10 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { canEditTask, canSeeTask, canWorkOn, roleIn, stepOwners, teamOf, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { canChangeStep, canTickStep } from '../lib/steps'
+import { seenList, workersOf } from '../lib/receipts'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { toTemplate } from '../lib/templates'
@@ -30,6 +31,10 @@ export function TaskDrawer() {
   const nav = useNavigate()
   const meeting = useStore((s) => s.meetings.find((m) => m.id === task?.meetingId))
 
+  const receipts = useStore((s) => s.receipts)
+  const seeTask = useStore((s) => s.seeTask)
+  useEffect(() => { if (task) seeTask(task.id, me) }, [task, me, seeTask])
+
   if (!id || !task || !canSeeTask({ units, memberships }, me, task)) return null
 
   const role = roleIn(memberships, me, task.companyId)
@@ -44,6 +49,9 @@ export function TaskDrawer() {
   const subDone = task.subtasks.filter((s) => s.done).length
   const company = companies[task.companyId]
   const assignee = users[task.assigneeId ?? '']
+
+  const seen = seenList({ units, memberships, receipts }, me, task)
+  const watched = task.creatorId !== me && workersOf(task).includes(me)
 
   if (editing)
     return (
@@ -108,6 +116,18 @@ export function TaskDrawer() {
           {task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}
           {task.completedAt && <Info label="خلصت">{fmtDay(task.completedAt)} · <span className="num">{fmtTime(task.completedAt)}</span></Info>}
         </div>
+
+        {seen.length > 0 && (
+          <div className="stack seen" style={{ gap: 6 }}>
+            {seen.map((x) => (
+              <div key={x.userId} className="row" style={{ gap: 8, fontSize: 14, color: x.at ? 'var(--green-2)' : 'var(--muted)' }}>
+                <Icon name="eye" size={17} />
+                <span>{x.at ? <>اتشافت: {users[x.userId]?.name} · {fmtDay(x.at)} · <span className="num">{fmtTime(x.at)}</span></> : `لسه ما اتشافتش: ${users[x.userId]?.name ?? ''}`}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {watched && <div className="muted row" style={{ gap: 8, fontSize: 13 }}><Icon name="eye" size={16} />{`وقت ما فتحت المهمة بيظهر لـ ${users[task.creatorId]?.name ?? 'اللي طلبها'} ولمديرينك`}</div>}
 
         {assignee && assignee.id !== me && (
           waNumber(assignee.phone) ? (

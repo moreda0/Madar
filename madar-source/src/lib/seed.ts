@@ -192,5 +192,5 @@ export function buildSeed() {
   const firedReminders: Record<string, true> = {}
   tasks.filter((x) => x.dueAt && new Date(x.dueAt) < now).forEach((x) => { firedReminders[`late:${x.id}:${x.dueAt}`] = true; firedReminders[`rem:${x.id}:${x.dueAt}`] = true })
 
-  return { users, companies, units, memberships, tasks, notifications, attendance, firedReminders, kpis, ratings, reviews: [] as import('./types').AnnualReview[], promotions, meetings: [] as import('./types').Meeting[], leaves: [] as import('./types').Leave[] }
+  return { users, companies, units, memberships, tasks, notifications, attendance, firedReminders, kpis, ratings, reviews: [] as import('./types').AnnualReview[], promotions, meetings: [] as import('./types').Meeting[], leaves: [] as import('./types').Leave[], posts: [] as import('./types').Post[], receipts: [] as import('./types').Receipt[] }
 }
