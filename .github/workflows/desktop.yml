@@ -3,7 +3,7 @@ on:
   push:
     paths: ['madar-desktop/**', '.github/workflows/desktop.yml']
 permissions:
-  contents: read
+  contents: write # keeps the installer in a draft release, which only the repository's owner sees
 jobs:
   windows:
     runs-on: windows-latest
@@ -25,3 +25,9 @@ jobs:
           path: |
             madar-desktop/dist/*.exe
             madar-desktop/test/out/*.png
+      - if: always()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create desktop-draft-${{ github.run_number }} --draft --title "Madar desktop ${{ github.run_number }}" --target ${{ github.sha }} --notes "Unsigned test build" $(ls dist/*.exe test/out/*.png 2>/dev/null)

@@ -1,7 +1,7 @@
 // Runs the real program on Windows against a small stand-in for the site, with another program in front.
 // Checks: the task shows above it, the keyboard stays there, clicks beside it pass through, a click on it opens the task.
 const { app, BrowserWindow } = require('electron')
-const { execFileSync, spawn } = require('child_process')
+const { execFile, spawn } = require('child_process')
 const http = require('http'), fs = require('fs'), path = require('path'), os = require('os')
 
 const out = path.join(__dirname, 'out'); fs.mkdirSync(out, { recursive: true })
@@ -13,14 +13,15 @@ app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'madar-')))
 require('../main.js')
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
-const ps = (code) => execFileSync('powershell', ['-NoProfile', '-Command', `
+// not the Sync version: the program must keep running while these work
+const ps = (code) => new Promise((ok, no) => execFile('powershell', ['-NoProfile', '-Command', `
 Add-Type -AssemblyName System.Windows.Forms,System.Drawing
 Add-Type -Namespace W -Name U -MemberDefinition '[DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow(); [DllImport("user32.dll")] public static extern int GetWindowThreadProcessId(IntPtr h, out int p); [DllImport("user32.dll")] public static extern void mouse_event(int f,int x,int y,int d,int e);'
-${code}`], { encoding: 'utf8' }).trim()
+${code}`], (e, text) => (e ? no(e) : ok(text.trim()))))
 const front = () => ps('$p=0; [void][W.U]::GetWindowThreadProcessId([W.U]::GetForegroundWindow(),[ref]$p); (Get-Process -Id $p).ProcessName')
 const shot = (name) => ps(`$s=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $b=New-Object Drawing.Bitmap $s.Width,$s.Height; [Drawing.Graphics]::FromImage($b).CopyFromScreen(0,0,0,0,$s.Size); $b.Save('${path.join(out, name)}')`)
 const { screen } = require('electron')
-const click = (x, y) => { const p = screen.dipToScreenPoint({ x: Math.round(x), y: Math.round(y) }); ps(`[Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${p.x},${p.y}; Start-Sleep -Milliseconds 400; [W.U]::mouse_event(2,0,0,0,0); [W.U]::mouse_event(4,0,0,0,0)`) }
+const click = (x, y) => { const p = screen.dipToScreenPoint({ x: Math.round(x), y: Math.round(y) }); return ps(`[Windows.Forms.Cursor]::Position=New-Object Drawing.Point ${p.x},${p.y}; Start-Sleep -Milliseconds 400; [W.U]::mouse_event(2,0,0,0,0); [W.U]::mouse_event(4,0,0,0,0)`) }
 
 let failed = 0
 const check = (name, ok, more = '') => { if (!ok) failed++; console.log(ok ? 'PASS' : 'FAIL', name, more) }
@@ -33,18 +34,18 @@ app.whenReady().then(async () => {
     const site = all()[0]
     check('starts hidden', !site.isVisible())
     pad = spawn('notepad.exe'); await sleep(3000)
-    const before = front()
+    const before = await front()
     console.log('in front:', before)
     await site.webContents.executeJavaScript(`madarDesktop.task({ id: 't1', head: 'منار كلّفك بمهمة جديدة', title: 'مراجعة عرض السعر للعميل', due: 'الميعاد الأحد 4:00 م' })`)
     await sleep(4000)
     const o = layer()
     check('task is on screen', !!o && o.isVisible() && o.isAlwaysOnTop())
-    shot('running.png')
-    check('keyboard stays in the other program', front() === before, front())
+    await shot('running.png')
+    check('keyboard stays in the other program', (await front()) === before)
     const b = o.getBounds()
-    click(b.x + 60, b.y + 40); await sleep(500)
+    await click(b.x + 60, b.y + 40); await sleep(500)
     check('a click beside it passes through', !!layer() && !site.isVisible())
-    click(b.x + b.width / 2, b.y + b.height - 130); await sleep(1500)
+    await click(b.x + b.width / 2, b.y + b.height - 130); await sleep(1500)
     check('a click on it opens the task', site.isVisible() && site.webContents.getURL().includes('#/tasks?t=t1'), site.webContents.getURL())
     check('and stops the sound', (await site.webContents.executeJavaScript('ev.join()')) === 'hush')
     await sleep(1500)
