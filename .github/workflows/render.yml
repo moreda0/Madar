@@ -1,0 +1,25 @@
+name: render
+on: { push: { branches: [desktop-film], paths: ['art3d/**', '.github/workflows/render.yml'] } }
+permissions: { contents: write }
+jobs:
+  frames:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy: { fail-fast: false, matrix: { part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libgl1 libegl1 libxkbcommon0 && pip install -q bpy==5.3.1
+      - run: mkdir out && cd art3d && python astro.py ../out --w 1120 --s 28 $(python -c "print(*[n/24 for n in range(265) if n%18==${{ matrix.part }}])") | grep DONE
+      - uses: actions/upload-artifact@v4
+        with: { name: "f${{ matrix.part }}", path: out }
+  pack:
+    needs: frames
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: out, merge-multiple: true }
+      - run: cd out && ls | wc -l && zip -q0 ../frames.zip * && cd .. && gh release create render-${{ github.run_number }} --draft --title "Frames ${{ github.run_number }}" --target ${{ github.sha }} --notes frames frames.zip
+        env: { GH_TOKEN: "${{ github.token }}" }
