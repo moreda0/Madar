@@ -150,6 +150,10 @@ describe('assistant', () => {
   const d: AssistantData = { me: 'emp', users: [{ id: 'emp', name: 'سلمى', initials: 'س' }], companies: [day], units, memberships, tasks: [], attendance: [], ratings: [] }
   it('"سجلي حضور" opens attendance', () => { for (const q of ['سجلي حضور', 'سجل حضوري', 'عاوزة اسجل حضور']) expect(localAssistant(q, d, now).actions?.[0]).toMatchObject({ type: 'open', path: '/attendance' }) })
   it('still creates tasks', () => expect(localAssistant('ضيفي مراجعة العقد بكرة الساعة 3', d, now).actions?.[0]).toMatchObject({ type: 'create_task', title: 'مراجعة العقد' }))
+  it('gives a task to nobody unless a person was named, or it is about the one asking', () => {
+    const who = (q: string) => (localAssistant(q, d, now).actions![0] as { assigneeId?: string }).assigneeId
+    expect([who('ضيف مراجعة العقد بكرة الساعة 3'), who('فكرني اكلم المورد بكرة'), who('ضيف ليا مراجعة العقد بكرة')]).toEqual([undefined, 'emp', 'emp'])
+  })
   it('knows a question that needs thinking', () => { expect(isComplex('ليه درجتي نزلت الشهر ده؟')).toBe(true); expect(isComplex('ملخص النهارده')).toBe(false) })
 })
 

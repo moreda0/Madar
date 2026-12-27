@@ -46,7 +46,7 @@ export function NewTaskModal() {
           description: '',
           status: preset.status ?? 'todo',
           priority: preset.priority ?? 'medium',
-          assigneeId: preset.assigneeId ?? me,
+          assigneeId: preset.assigneeId, // empty: whoever writes the task picks
           creatorId: me,
           dueAt: preset.dueAt ?? defaultDue(),
           remindBefore: 30,
@@ -124,7 +124,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       style={{ gap: 14 }}
       onSubmit={(e) => {
         e.preventDefault()
-        if (!t.title.trim() || group?.length === 0) return
+        if (!t.title.trim() || !(group ? group.length : t.assigneeId)) return
         const extra = newSub.trim() ? [{ id: uid('s_'), title: newSub.trim(), done: false }] : []
         // a template can name the very person who got the task: then it's simply theirs
         const steps = templates && !group ? t.subtasks.map((s) => (s.assigneeId && s.assigneeId === t.assigneeId ? { ...s, assigneeId: undefined } : s)) : t.subtasks
@@ -155,21 +155,23 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       <div className="grid grid-2" style={{ gap: 12 }}>
         <label className="field">
           <span>الشركة</span>
-          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me, subtasks: x.subtasks.map((s) => ({ ...s, assigneeId: undefined })) })); setGroup((g) => g && []); setPlan(null); setPlanIds([]) }}>
+          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: undefined, subtasks: x.subtasks.map((s) => ({ ...s, assigneeId: undefined })) })); setGroup((g) => g && []); setPlan(null); setPlanIds([]) }}>
             {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
         <label className="field">
           <span>المسؤول</span>
-          <select className="select" value={group ? GROUP : t.assigneeId ?? ''} onChange={(e) => {
+          <select className="select" required value={group ? GROUP : t.assigneeId ?? ''} onChange={(e) => {
             if (e.target.value === GROUP) return setGroup(t.assigneeId && t.assigneeId !== me ? [t.assigneeId] : [])
             setGroup(null)
             set('assigneeId', e.target.value || undefined)
           }}>
+            {!group && !t.assigneeId && <option value="" disabled>اختار المسؤول</option>}
             {allowGroup && people.length > 2 && <option value={GROUP}>مجموعة موظفين أو قسم…</option>}
             {people.map((u) => <option key={u.id} value={u.id}>{u.id === me ? `أنا (${u.name})` : u.name}</option>)}
           </select>
-          {!group && (t.assigneeId === initial.assigneeId && t.companyId === initial.companyId ? initial.peer : isPeerWork({ units, memberships }, me, t)) && <small className="soft">هيوصله إشعار باسمك، ومش بيتحسب في درجة أدائه</small>}
+          {!group && !t.assigneeId && <small className="soft">لازم تختار المسؤول عشان المهمة تتضاف</small>}
+          {!group && t.assigneeId && (t.assigneeId === initial.assigneeId && t.companyId === initial.companyId ? initial.peer : isPeerWork({ units, memberships }, me, t)) && <small className="soft">هيوصله إشعار باسمك، ومش بيتحسب في درجة أدائه</small>}
         </label>
         {group && (
           <div className="field group-pick" role="group" aria-label="المهمة لمين">
@@ -282,7 +284,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       </div>
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
         <button type="button" className="btn ghost" onClick={onCancel}>إلغاء</button>
-        <button type="submit" className="btn primary" disabled={!t.title.trim() || group?.length === 0}>{group && group.length > 1 ? `${submitLabel} لـ ${peopleCount(group.length)}` : submitLabel}</button>
+        <button type="submit" className="btn primary" disabled={!t.title.trim() || !(group ? group.length : t.assigneeId)}>{group && group.length > 1 ? `${submitLabel} لـ ${peopleCount(group.length)}` : submitLabel}</button>
       </div>
     </form>
   )

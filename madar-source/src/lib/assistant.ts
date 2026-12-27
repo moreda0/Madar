@@ -233,10 +233,12 @@ export function localAssistant(input: string, d: AssistantData, now = new Date()
     if (!company) return { text: 'لسه مفيش شركات عندك. ضيف شركة الأول من الهيكل التنظيمي.', actions: [{ type: 'open', path: '/org', label: 'افتح الهيكل' }] }
     if (assignee && !assignableUsers(d, d.me, company.id).some((u) => u.id === assignee!.id)) return { text: `مش هينفع تطلب مهام من ${assignee.name} في ${company.short}.` }
     const due = dueAt ?? endOfWorkday(now, company)
-    const who = assignee ? `لـ ${assignee.name}` : 'ليك'
+    // "فكرني" and "ليا" are about the person asking. With nobody named they pick someone in the form
+    const forMe = /(^| )(فكرني|فكريني|تفكرني|لي|ليا|عليا)( |$)/.test(t)
+    const who = assignee ? `لـ ${assignee.name}` : forMe ? 'ليك' : ''
     return {
-      text: `هضيف مهمة "${title}" ${who} في ${company.short}، ميعادها ${whenLabel(due, now)}${priority !== 'medium' ? `، وأولويتها ${PRIORITY_LABEL[priority]}` : ''}. أضيفها؟`,
-      actions: [{ type: 'create_task', title, companyId: company.id, dueAt: due.toISOString(), priority, assigneeId: assignee?.id ?? d.me }],
+      text: `هضيف مهمة "${title}"${who && ` ${who}`} في ${company.short}، ميعادها ${whenLabel(due, now)}${priority !== 'medium' ? `، وأولويتها ${PRIORITY_LABEL[priority]}` : ''}. ${who ? 'أضيفها؟' : 'اختار المسؤول عنها.'}`,
+      actions: [{ type: 'create_task', title, companyId: company.id, dueAt: due.toISOString(), priority, assigneeId: assignee?.id ?? (forMe ? d.me : undefined) }],
     }
   }
 
