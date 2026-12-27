@@ -5,6 +5,7 @@
 //                       unread notification to the devices of the person it's for.
 //                       It also reminds everyone of their open tasks every 10 minutes (nag), straight to the
 //                       device: nothing is saved, and on the device each one replaces the one before.
+//                       When a company's working day ends, the owner gets a summary of it (daily).
 // Tables and the signing key: supabase/push.sql. Safe to call any time: each notification goes to each
 // device once.
 import webpush from 'npm:web-push@3.6.7'
@@ -20,13 +21,17 @@ type NagTask = Rec
 type NagStep = Rec
 type NagCompany = Rec
 type NagLeave = Rec
+type DayTask = Rec
+type DayCompany = Rec
+type DayLeave = Rec
+type DayUser = Rec
 
 // the repeating reminder, copied word for word from src/lib/nag.ts (a test checks)
 // --- nag:start
 export const NAG_MS = 10 * 60e3
 
-/** is it a working hour of a working day there, on the company's own clock */
-export function atWork(c: NagCompany, now: number): boolean {
+/** the company's own clock: minutes since midnight, its working hours and days, and today (0 = Sunday) */
+export function clockOf(c: NagCompany, now: number) {
   const p = Object.fromEntries(
     new Intl.DateTimeFormat('en-US', { timeZone: c.tz || 'Africa/Cairo', weekday: 'short', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
       .formatToParts(new Date(now)).map((x) => [x.type, x.value]),
@@ -34,10 +39,15 @@ export function atWork(c: NagCompany, now: number): boolean {
   const mins = (s: string | undefined, d: number) => { const m = /^(\d{1,2}):(\d{2})/.exec(s ?? ''); return m ? +m[1] * 60 + +m[2] : d }
   const start = mins(c.workStart, 540), end = mins(c.workEnd, 1020), at = +p.hour * 60 + +p.minute
   const night = end <= start
-  let day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday)
-  if (night && at < end) day = (day + 6) % 7 // after midnight it is still yesterday's shift
-  const days = c.workDays?.length ? c.workDays : [0, 1, 2, 3, 4]
-  return days.includes(day) && (night ? at >= start || at < end : at >= start && at < end)
+  const day = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'].indexOf(p.weekday)
+  return { start, end, at, night, day, days: c.workDays?.length ? c.workDays : [0, 1, 2, 3, 4] }
+}
+
+/** is it a working hour of a working day there, on the company's own clock */
+export function atWork(c: NagCompany, now: number): boolean {
+  const { start, end, at, night, day, days } = clockOf(c, now)
+  const shift = night && at < end ? (day + 6) % 7 : day // after midnight it is still yesterday's shift
+  return days.includes(shift) && (night ? at >= start || at < end : at >= start && at < end)
 }
 
 /** steps with a deadline or an owner of their own, still open: whose they are, and when they are due */
@@ -73,6 +83,91 @@ export function nagText(tasks: NagTask[]): { title: string; body: string } {
   return { title: `عندك ${count} لسه ما خلصوش`, body: tasks.slice(0, 3).map((t) => t.title).join(' · ') + (n > 3 ? ` · و${n - 3} كمان` : '') }
 }
 // --- nag:end
+
+// the owner's end-of-day summary, copied word for word from src/lib/daily.ts (a test checks)
+// --- daily:start
+const DAY_MS = 864e5
+/** a server that was down at closing time still sends it, up to this late */
+const DAILY_LATE_MS = 2 * 36e5
+/** too much on one person: this many open tasks, or this many late ones */
+export const BUSY_OPEN = 5, BUSY_LATE = 3
+
+/** the working day that has just ended there, and when the one before it ended. Nothing on days off and holidays */
+export function dayEnded(c: DayCompany, leaves: DayLeave[], now: number): { from: number; to: number } | null {
+  const k = clockOf(c, now)
+  const to = Math.floor(now / 6e4) * 6e4 - ((k.at - k.end + 1440) % 1440) * 6e4
+  if (now - to >= DAILY_LATE_MS) return null
+  const day = clockOf(c, to).day - (k.night ? 1 : 0) // a night shift belongs to the day it started on
+  const worked = (back: number) => {
+    const at = to - back * DAY_MS - 6e4 // its last minute
+    return k.days.includes((((day - back) % 7) + 7) % 7) &&
+      !leaves.some((l) => !l.userId && (!l.companyId || l.companyId === c.id) && (!l.status || l.status === 'approved') && Date.parse(l.from) <= at && at < Date.parse(l.to))
+  }
+  if (!worked(0)) return null
+  let back = 1
+  while (back < 14 && !worked(back)) back++
+  return { from: to - back * DAY_MS, to }
+}
+
+const tasksWord = (n: number) => (n === 1 ? 'مهمة واحدة' : n === 2 ? 'مهمتين' : n <= 10 ? `${n} مهام` : `${n} مهمة`)
+const upTo3 = (list: string[]) => list.slice(0, 3).join('، ') + (list.length > 3 ? `، و${list.length - 3} كمان` : '')
+
+/** the summary of one company's day, or nothing when there was no work to speak of */
+export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompany, { from, to }: { from: number; to: number }): { title: string; body: string } | null {
+  const tasks = d.tasks.filter((t) => t.companyId === c.id)
+  // two words of the name, or more when someone else shares them
+  const nameOf = (id?: string) => {
+    const words = d.users.find((u) => u.id === id)?.name.trim().split(/\s+/)
+    if (!words) return 'من غير مسؤول'
+    let n = 2
+    while (n < words.length && d.users.some((u) => u.id !== id && u.name.trim().split(/\s+/).slice(0, n).join(' ') === words.slice(0, n).join(' '))) n++
+    return words.slice(0, n).join(' ')
+  }
+
+  // finished = handed in, however long the review takes, the same as in the score
+  const done = tasks.filter((t) => {
+    const at = Date.parse((t.status === 'done' || t.status === 'review' ? t.submittedAt ?? t.completedAt : undefined) ?? '')
+    return at >= from && at < to
+  })
+  const waiting = done.filter((t) => t.status === 'review').length
+  const doneBy = new Map<string, number>()
+  for (const t of done) doneBy.set(nameOf(t.assigneeId), (doneBy.get(nameOf(t.assigneeId)) ?? 0) + 1)
+
+  // open work: the tasks, and the steps that are on someone else or have a deadline of their own
+  const isLate = (dueAt?: string) => !!dueAt && Date.parse(dueAt) < to
+  const late: { title: string; userId?: string; dueAt: string }[] = []
+  const load = new Map<string, { open: number; late: number }>()
+  for (const t of tasks) {
+    if (t.status !== 'todo' && t.status !== 'doing') continue
+    const steps = stepDues(t)
+    if (isLate(t.dueAt)) late.push({ title: t.title, userId: t.assigneeId, dueAt: t.dueAt! })
+    else for (const x of steps) if (isLate(x.dueAt)) late.push({ title: x.title, userId: x.userId, dueAt: x.dueAt! })
+    // one task counts once for each person with work in it
+    for (const userId of new Set([t.assigneeId, ...steps.map((x) => x.userId)])) {
+      if (!userId) continue
+      const l = load.get(userId) ?? { open: 0, late: 0 }
+      const mine = steps.filter((x) => x.userId === userId)
+      l.open++
+      if ((userId === t.assigneeId && isLate(t.dueAt)) || mine.some((x) => isLate(x.dueAt))) l.late++
+      load.set(userId, l)
+    }
+  }
+  if (!done.length && !load.size && !late.length) return null
+  late.sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))
+  const busy = [...load].filter(([, l]) => l.open >= BUSY_OPEN || l.late >= BUSY_LATE).sort(([, a], [, b]) => b.open + b.late - a.open - a.late)
+
+  return {
+    title: `ملخص النهارده في ${c.short || c.name}`,
+    body: [
+      done.length
+        ? `خلص ${tasksWord(done.length)}: ${upTo3([...doneBy].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} (${n})`))}${waiting ? `. مستني مراجعة: ${waiting}` : ''}`
+        : 'خلص: مفيش مهام خلصت',
+      late.length ? `متأخر ${tasksWord(late.length)}: ${upTo3(late.map((t) => `${t.title} (${nameOf(t.userId)})`))}` : 'متأخر: مفيش',
+      busy.length ? `عليه ضغط: ${upTo3(busy.map(([id, l]) => `${nameOf(id)} (${l.open} مفتوحة${l.late ? `، ${l.late} متأخرة` : ''})`))}` : 'عليه ضغط: محدش',
+    ].join('\n'),
+  }
+}
+// --- daily:end
 
 async function load(kind: string, recentOnly = false) {
   const out: Rec[] = []
@@ -133,6 +228,18 @@ async function tick() {
     if (now >= due && now - due < 3 * 864e5)
       for (const u of new Set([t.assigneeId, t.creatorId].filter(Boolean)))
         add({ id: `late:${t.id}:${t.dueAt}:${u}`, userId: u, companyId: t.companyId, kind: 'overdue', title: 'مهمة عدّت ميعادها', body: t.title, taskId: t.id })
+  }
+
+  // the owner's summary of each company whose working day has just ended
+  const ended = companies.filter((c) => !c.sample).map((c) => ({ c, day: dayEnded(c, leaves, now) })).filter((x) => x.day)
+  if (ended.length) {
+    const { data: owner } = await db.from('workspace_members').select('email').eq('role', 'owner').maybeSingle()
+    const boss = owner?.email && users.find((u) => u.email?.trim().toLowerCase() === owner.email.toLowerCase())
+    for (const { c, day } of ended) {
+      const id = `day:${c.id}:${new Date(day!.to).toISOString().slice(0, 10)}`
+      const text = boss && !have.has(id) && dailyText({ tasks, users } as any, c, day!)
+      if (text) add({ id, userId: boss.id, companyId: c.id, kind: 'system', ...text })
+    }
   }
 
   notifications.push(...await addNew(fired))

@@ -8,6 +8,7 @@ import { kpiAchievement, kpiPeriodKey, monthScore, yearKpiAchievement } from '..
 import { isComplex, localAssistant, type AssistantData } from '../../src/lib/assistant'
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
+import { dailyText, dayEnded } from '../../src/lib/daily'
 import { did } from '../../src/lib/words'
 import { canTickStep } from '../../src/lib/steps'
 import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
@@ -331,5 +332,69 @@ describe('a reminder of open tasks every 10 minutes', () => {
   it('the server has the same rules', () => {
     const part = (f: string) => /\/\/ --- nag:start\n[^]*\/\/ --- nag:end\n/.exec(readFileSync(new URL(f, import.meta.url), 'utf8'))![0]
     expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/nag.ts'))
+  })
+})
+
+describe('the end-of-day summary', () => {
+  const at = (iso: string) => Date.parse(iso)
+  const ends = (iso: string, c = day, leaves: Parameters<typeof dayEnded>[1] = []) => {
+    const d = dayEnded(c, leaves, at(iso))
+    return d && [d.from, d.to].map((x) => new Date(x).toISOString().slice(0, 16))
+  }
+  it('comes when the working day ends, and covers everything since the one before', () => {
+    expect(ends('2026-12-22T14:59:30Z')).toBeNull() // Tuesday, a moment before 17:00 in Cairo
+    expect(ends('2026-12-22T15:00:20Z')).toEqual(['2026-12-21T15:00', '2026-12-22T15:00'])
+    expect(ends('2026-12-22T16:59:00Z')).toEqual(['2026-12-21T15:00', '2026-12-22T15:00']) // the server was down
+    expect(ends('2026-12-22T17:00:00Z')).toBeNull()
+    expect(ends('2026-12-27T15:00:00Z')).toEqual(['2026-12-24T15:00', '2026-12-27T15:00']) // Sunday goes back to Thursday
+  })
+  it('not on days off and holidays', () => {
+    expect(ends('2026-12-25T15:00:00Z')).toBeNull() // Friday
+    const off = { from: '2026-12-21T22:00:00Z', to: '2026-12-22T22:00:00Z' }
+    expect(ends('2026-12-22T15:00:00Z', day, [off])).toBeNull()
+    expect(ends('2026-12-22T15:00:00Z', day, [{ ...off, userId: 'emp' }])).not.toBeNull() // one person's leave
+    expect(ends('2026-12-23T15:00:00Z', day, [off])![0]).toBe('2026-12-21T15:00')
+  })
+  it('a night shift belongs to the day it started on', () => {
+    expect(ends('2026-12-25T04:00:00Z', night)).toEqual(['2026-12-24T04:00', '2026-12-25T04:00']) // Thursday's, over on Friday morning
+    expect(ends('2026-12-27T04:00:00Z', night)).toBeNull() // Saturday's
+  })
+
+  const users = [{ id: 'emp', name: 'أحمد علي حسن' }, { id: 'other', name: 'منة الله الجنتيري' }, { id: 'mgr', name: 'منة الله البرعي' }]
+  const span = { from: at('2026-12-21T15:00:00Z'), to: at('2026-12-22T15:00:00Z') }
+  const text = (tasks: Task[]) => dailyText({ tasks, users }, { ...day, short: 'انرجي' }, span)
+  const today = '2026-12-22T10:00:00Z', past = '2026-12-20T10:00:00Z'
+  it('says what was finished, what is late, and who has too much', () => {
+    const got = text([
+      task({ status: 'done', completedAt: today }),
+      task({ status: 'done', completedAt: today }),
+      task({ status: 'review', submittedAt: today, assigneeId: 'other' }),
+      task({ status: 'done', submittedAt: past, completedAt: today }), // handed in, and counted, on an earlier day
+      task({ title: 'تقرير', dueAt: past, assigneeId: 'other' }),
+      task({ title: 'جرد', dueAt: '2026-12-19T10:00:00Z', assigneeId: undefined }),
+      task({ title: 'آخر اليوم', dueAt: '2026-12-22T15:00:00Z' }), // due at closing time: not late yet
+      ...[1, 2, 3, 4].map(() => task({})),
+      task({ companyId: 'd', dueAt: past }),
+    ])!
+    expect(got.title).toBe('ملخص النهارده في انرجي')
+    expect(got.body.split('\n')).toEqual([
+      'خلص 3 مهام: أحمد علي (2)، منة الله الجنتيري (1). مستني مراجعة: 1',
+      'متأخر مهمتين: جرد (من غير مسؤول)، تقرير (منة الله الجنتيري)',
+      'عليه ضغط: أحمد علي (5 مفتوحة)',
+    ])
+  })
+  it('counts late steps, on whoever has them', () => {
+    const late = task({ title: 'م', dueAt: '2026-12-30T10:00:00Z', subtasks: [{ id: '1', title: 'خ', done: false, assigneeId: 'mgr', dueAt: past }] })
+    expect(text([late])!.body.split('\n')[1]).toBe('متأخر مهمة واحدة: خ (م) (منة الله البرعي)')
+    expect(text([late, late, late])!.body.split('\n')[2]).toBe('عليه ضغط: منة الله البرعي (3 مفتوحة، 3 متأخرة)')
+    expect(text([{ ...late, dueAt: past }])!.body.split('\n')[1]).toBe('متأخر مهمة واحدة: م (أحمد علي)') // the task says it already
+  })
+  it('a quiet day is said, no work at all is not', () => {
+    expect(text([task({})])!.body).toBe('خلص: مفيش مهام خلصت\nمتأخر: مفيش\nعليه ضغط: محدش')
+    expect(text([])).toBeNull()
+  })
+  it('the server has the same rules', () => {
+    const part = (f: string) => /\/\/ --- daily:start\n[^]*\/\/ --- daily:end\n/.exec(readFileSync(new URL(f, import.meta.url), 'utf8'))![0]
+    expect(part('../../supabase/functions/madar-push/index.ts')).toBe(part('../../src/lib/daily.ts'))
   })
 })
