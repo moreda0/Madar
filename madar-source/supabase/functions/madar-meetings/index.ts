@@ -140,9 +140,8 @@ const TASKS_SYSTEM = `أنت بتكتب المهام جوه تطبيق مدار 
 - لو صلّح كلامه ("لأ خليها الأربع"، "سيبك من دي") خد بآخر كلام.
 - title: قصير وواضح لوحده، من غير الميعاد ومن غير اسم المسؤول. مثلاً "إرسال عرض الأسعار للعميل".
 - description: أي تفاصيل زيادة اتقالت عن المهمة، وإلا "". ماتكررش العنوان.
-- who: اسم الشخص اللي هيعمل المهمة، بنفس الكلمات اللي اتقالت بالظبط ومن غير ما تكمّل الاسم. لو اللي بيتكلم قال صراحة إنها عليه ("فكرني"، "عليا"، "أنا هعمل") اكتب "أنا". لو محدش اتقال إنه هيعملها يبقى null، حتى لو متوقع مين.
+- who: اسم الشخص اللي هيعمل المهمة، بنفس الكلمات اللي اتقالت بالظبط ومن غير ما تكمّل الاسم أو تترجمه. اكتبه حتى لو مش في <people>، أو لو ينطبق على كذا واحد. لو اللي بيتكلم قال صراحة إنها عليه ("فكرني"، "عليا"، "أنا هعمل") اكتب "أنا". لو محدش اتقال إنه هيعملها يبقى null، حتى لو متوقع مين.
   اللي المهمة عنه أو معاه مش هو المسؤول: "كلّم أحمد" و"اجتماع مع سارة" فيهم who = null.
-- assigneeId: id الشخص ده من <people> لو اسم واحد بس هو اللي ينطبق عليه، وإلا null. ماتخمنش.
 - companyId: id الشركة من <companies> لو اسمها اتقال مع المهمة، وإلا null.
 - dueAt: لو اتقال ميعاد، حوّله من جدول الأيام في <days>. بساعة: YYYY-MM-DDTHH:MM بتوقيت المكان. يوم من غير ساعة: YYYY-MM-DD بس. من غير ميعاد: null، وماتخترعش ميعاد.
   "الصبح" = 10:00، "الضهر" = 12:00، "العصر" = 16:00، "بالليل" = 20:00. الساعة من 1 لـ 7 من غير تحديد يعني بعد الضهر. "آخر الأسبوع" = الخميس الجاي.
@@ -160,12 +159,11 @@ const TASKS_SCHEMA = {
       items: {
         type: 'object',
         additionalProperties: false,
-        required: ['title', 'description', 'who', 'assigneeId', 'companyId', 'dueAt', 'priority'],
+        required: ['title', 'description', 'who', 'companyId', 'dueAt', 'priority'],
         properties: {
           title: { type: 'string' },
           description: { type: 'string' },
           who: nullable('string'),
-          assigneeId: nullable('string'),
           companyId: nullable('string'),
           dueAt: nullable('string'),
           priority: { type: 'string', enum: ['low', 'medium', 'high', 'urgent'] },
@@ -276,11 +274,10 @@ ${said.slice(0, 20000)}
   const rows = (made as Rec | null)?.tasks
   if (!Array.isArray(rows)) throw new Fail('failed', 502)
   const raw = rows.filter((t: Rec) => String(t?.title ?? '').trim())
-  const people = new Set((ctx.people ?? []).map((p) => p.id)), companies = new Set((ctx.companies ?? []).map((c) => c.id))
-  return clean({ tasks: raw }, ctx, tz).tasks.map((t, i) => ({
+  const companies = new Set((ctx.companies ?? []).map((c) => c.id))
+  return clean({ tasks: raw }, ctx, tz).tasks.map(({ assigneeId: _, ...t }, i) => ({
     ...t,
     who: String(raw[i].who ?? '').trim() || null,
-    assigneeId: people.has(raw[i].assigneeId) ? raw[i].assigneeId : null,
     companyId: companies.has(raw[i].companyId) ? raw[i].companyId : null,
   }))
 }

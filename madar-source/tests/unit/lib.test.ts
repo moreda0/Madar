@@ -517,7 +517,7 @@ describe('tasks said out loud', () => {
     { userId: 'me', companyId: 'c', role: 'admin' }, { userId: 'me', companyId: 'd', role: 'admin' },
     ...['m1', 'm2', 's', 'a', 'r'].map((userId) => ({ userId, companyId: 'c', role: 'employee' as const })), { userId: 'k', companyId: 'd', role: 'employee' },
   ] as Membership[] }
-  const task = (p: Partial<SaidTask>): SaidTask => ({ title: 'مهمة', description: '', who: null, assigneeId: null, companyId: null, dueAt: null, priority: 'medium', ...p })
+  const task = (p: Partial<SaidTask>): SaidTask => ({ title: 'مهمة', description: '', who: null, companyId: null, dueAt: null, priority: 'medium', ...p })
   const who = (name: string, said = name) => whoIs(name, said, users)
 
   it('knows a name however it was written down', () => {
@@ -527,7 +527,7 @@ describe('tasks said out loud', () => {
     expect(who('لسارة')).toBe('s')
     expect(who('الأستاذ كريم')).toBe('k')
     expect(who('عبدالرحمن')).toBe('r')
-    expect(who('كريمم')).toBe('k')
+    expect(who('الجنتيري')).toBe('m1')
   })
   it('a first name wins over the same word in a family name', () => expect(who('أحمد')).toBe('a'))
   it('two people it could be, or nobody known: left empty', () => {
@@ -536,13 +536,19 @@ describe('tasks said out loud', () => {
     expect(who('هشام')).toBe('')
   })
   it('a name that was never said is a guess', () => expect(whoIs('سارة', 'لازم نبعت العرض بكرة', users)).toBe(''))
-  it('names in English letters lean on the server, unless two share one', () => {
-    const en = [u('x', 'Karim Adel'), u('y', 'Mohamed Reda'), u('z', 'Mohammed Ali')]
-    expect(whoIs('كريم', 'كريم يراجع', en, 'x')).toBe('x')
-    expect(whoIs('محمد', 'محمد يراجع', en, 'y')).toBe('')
+  it('names kept in English letters', () => {
+    const en = ['Darine Adel', 'محمد رضا', 'Ibrahim Samy', 'Mohammad Ali', 'Menna Elgantiry', 'Menna Alboraey', 'Hoda Nabil', 'Alaa Fathy', 'Aya Samir', 'Osama Taha', 'Mostafa Elghobashy', 'Wafaa Said', 'Youssef Karim'].map((n) => u(n, n))
+    const is = (name: string) => whoIs(name, name, en)
+    expect(['دارين', 'إبراهيم', 'هدى', 'علاء', 'آية', 'أسامة', 'مصطفى', 'وفاء', 'يوسف', 'لهدى'].map(is)).toEqual(['Darine Adel', 'Ibrahim Samy', 'Hoda Nabil', 'Alaa Fathy', 'Aya Samir', 'Osama Taha', 'Mostafa Elghobashy', 'Wafaa Said', 'Youssef Karim', 'Hoda Nabil'])
+    expect(is('محمد رضا')).toBe('محمد رضا')
+    expect(is('منة الجنتيري')).toBe('Menna Elgantiry')
+    expect(is('منة البرعي')).toBe('Menna Alboraey')
+    // two people, or a different name that only looks close
+    expect(['محمد', 'منة', 'علي', 'محمود', 'أيمن', 'نور'].map(is)).toEqual(['', '', '', '', '', ''])
+    expect(is('الغباشي')).toBe('Mostafa Elghobashy')
   })
-  it('nobody named stays empty, whatever the server says', () => {
-    expect(toReview([task({ assigneeId: 's' })], 'سارة عندها شغل', team, 'c')[0].assigneeId).toBe('')
+  it('nobody named stays empty', () => {
+    expect(toReview([task({})], 'سارة عندها شغل', team, 'c')[0].assigneeId).toBe('')
     expect(toReview([task({ who: 'أنا' })], 'فكرني أراجع العقد', team, 'c')[0].assigneeId).toBe('me')
   })
   it('the company: the one said, else the usual one, else where the person is', () => {
