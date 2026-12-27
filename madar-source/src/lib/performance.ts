@@ -26,7 +26,7 @@ export const lastMonths = (n: number, from = monthKey()) => Array.from({ length:
 export type PartKey = 'delivery' | 'punctuality' | 'plan' | 'rating' | 'quality'
 
 export const PARTS: { key: PartKey; label: string; weight: number; hint: string }[] = [
-  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. المهمة اللي ما اتسلمتش في ميعادها بتاخد نسبة الخطوات اللي خلصت في ميعادها، والخطوة اللي ليها مسؤول لوحدها بتتحسب عليه هو. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه أو زميله بيطلبها منه مش داخلة' },
+  { key: 'delivery', label: 'تسليم في الميعاد', weight: 35, hint: 'المهام اللي اتسلمت قبل ميعادها من كل مهام الشهر. المهمة اللي ما اتسلمتش في ميعادها بتاخد نسبة الخطوات اللي خلصت في ميعادها، والخطوة اللي ليها مسؤول لوحدها بتتحسب عليه هو. المهمة المتأجلة بتتحسب على ميعادها الأصلي لحد ما المدير يقبل السبب. وقت المراجعة مش محسوب على صاحب المهمة، والمهام اللي الواحد بيعملها لنفسه أو زميله بيطلبها منه مش داخلة' },
   { key: 'punctuality', label: 'الالتزام بالمواعيد', weight: 20, hint: 'أيام الحضور في الميعاد والانصراف في الميعاد، من كل أيام الشغل (الغياب من غير إجازة بيتحسب لو الشركة مفعّلاه)' },
   { key: 'plan', label: 'تنفيذ خطة اليوم', weight: 15, hint: 'المهام اللي اتسلمت في نفس اليوم من اللي اتختارت مع الحضور' },
   { key: 'rating', label: 'تقييم المدير', weight: 20, hint: 'متوسط تقييم المدير الشهري' },
@@ -129,16 +129,21 @@ export const ratingAvg = (r: MonthlyRating) => CRITERIA.reduce((s, c) => s + (r.
 
 const by = (at: string | undefined, due: string) => !!at && Date.parse(at) <= Date.parse(due)
 
+/** The deadline the score goes by. A postponed task keeps the one it was given until whoever leads the work accepts the
+ *  reason (or sets a new date themselves), so putting it off is never a way out of being late */
+export const scoreDue = (t: Pick<Task, 'dueAt' | 'agreedDue'>) => t.agreedDue ?? t.dueAt
+
 /** 0..1 for a task whose time is up: all of it when handed over on time, or else the part of its steps finished on
  *  time. Steps the person added alone, or that belong to someone else, don't count. A step ticked before the server
  *  kept times (0.14.15) has none, so months already scored don't move */
 export function taskShare(t: Task): number {
-  if (by(deliveredAt(t), t.dueAt!)) return 1
+  const due = scoreDue(t)!
+  if (by(deliveredAt(t), due)) return 1
   const steps = t.subtasks.filter((x) => !x.own && (!x.assigneeId || x.assigneeId === t.assigneeId))
-  return steps.length ? steps.filter((x) => x.done && by(x.doneAt, x.dueAt ?? t.dueAt!)).length / steps.length : 0
+  return steps.length ? steps.filter((x) => x.done && by(x.doneAt, x.dueAt ?? due)).length / steps.length : 0
 }
 
-/** 0..1 for one person's steps in someone else's task, those due this month and already decidable. null = none.
+/** 0..1 for one person's steps in someone else's task (when it was put off, the new date is theirs too: it wasn't their call), those due this month and already decidable. null = none.
  *  A task handed over takes its unticked steps with it */
 export function stepsShare(t: Task, userId: ID, key: string, now: Date): number | null {
   const all = t.subtasks.filter((x) => x.assigneeId === userId && !x.peer).map((x) => ({ at: x.done ? x.doneAt : deliveredAt(t), due: x.dueAt ?? t.dueAt }))
@@ -149,7 +154,7 @@ export function stepsShare(t: Task, userId: ID, key: string, now: Date): number 
 /** Is this person's own task part of that month's delivery score? Due that month and already decidable (handed over, or
  *  past due), and given by someone who leads them: work people set for themselves or ask of each other doesn't move a score */
 export const countsIn = (t: Task, userId: ID, key: string, now: Date) =>
-  t.assigneeId === userId && t.creatorId !== userId && !t.peer && inMonth(t.dueAt, key) && (!!deliveredAt(t) || new Date(t.dueAt!) < now)
+  t.assigneeId === userId && t.creatorId !== userId && !t.peer && inMonth(scoreDue(t), key) && (!!deliveredAt(t) || new Date(scoreDue(t)!) < now)
 
 export function monthScore(data: ScoreInput, userId: ID, companyId: ID, key: string, now = new Date()): MonthScore {
   const mine = data.tasks.filter((t) => t.companyId === companyId && t.assigneeId === userId)

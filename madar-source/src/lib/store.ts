@@ -24,12 +24,13 @@ import type {
 import { isPeerWork, leadsOf, roleIn, stepOwners } from './access'
 import { kpiPeriodKey } from './performance'
 import { postStatus, workersOf } from './receipts'
+import { canAcceptPostpone, goodPostpone, postponeState, REASON_MIN } from './postpone'
 import { buildSeed } from './seed'
 import { settleSteps } from './steps'
 import { isEarlyLeave, isLate, shiftOf } from './shift'
 import { kvDel, kvGet, saver } from './storage'
 import { templatesOf } from './templates'
-import { fmtDay, fmtShortDate, randomSecret, uid, STATUS_LABEL } from './utils'
+import { fmtDay, fmtShortDate, fmtTime, randomSecret, uid, STATUS_LABEL } from './utils'
 import { did } from './words'
 
 /**
@@ -89,6 +90,10 @@ interface Actions {
   /** the same work for several people: each gets their own copy, to finish and be scored on alone */
   addTaskFor: (t: Omit<Task, 'id' | 'createdAt' | 'comments' | 'assigneeId'>, assigneeIds: ID[], actorId: ID) => ID[]
   updateTask: (id: ID, patch: Partial<Task>, actorId: ID) => void
+  /** the person doing it moves the deadline, with a reason. false = not allowed (lib/postpone.ts) */
+  postponeTask: (id: ID, to: string, reason: string, actorId: ID) => boolean
+  /** the reason is good: from now on the new deadline is the one that counts */
+  acceptPostpone: (id: ID, actorId: ID) => void
   removeTask: (id: ID) => void
   addComment: (taskId: ID, userId: ID, text: string) => void
 
@@ -290,6 +295,8 @@ export const useStore = create<State>()(
           if (!before) return
           const next: Task = { ...before, ...patch }
           if (next.assigneeId !== before.assigneeId || next.companyId !== before.companyId) next.peer = isPeerWork(get(), actorId, next) || undefined
+          // a date set by whoever runs the task, or a new person on it, settles what was put off before
+          if (next.dueAt !== before.dueAt || next.assigneeId !== before.assigneeId) next.agreedDue = undefined
           if (patch.subtasks || next.companyId !== before.companyId) next.subtasks = settleSteps(get(), actorId, before, next, new Date().toISOString())
           if (patch.status && patch.status !== before.status) {
             const now = new Date().toISOString()
@@ -317,6 +324,25 @@ export const useStore = create<State>()(
               }),
             )
           }
+        },
+        postponeTask: (id, to, reason, actorId) => {
+          const t = get().tasks.find((x) => x.id === id)
+          const why = reason.trim()
+          const can = t && postponeState(get(), actorId, t)
+          if (!t?.dueAt || !can || can.late || !can.left || why.length < REASON_MIN || !goodPostpone(t.dueAt, to)) return false
+          const entry = { id: uid('pp_'), by: actorId, at: new Date().toISOString(), from: t.dueAt, to, reason: why }
+          set((s) => ({ tasks: s.tasks.map((x) => (x.id === id ? { ...x, dueAt: to, agreedDue: x.agreedDue ?? x.dueAt, postpones: [...(x.postpones ?? []), entry] } : x)) }))
+          const tell = roleIn(get().memberships, t.creatorId, t.companyId) ? [t.creatorId] : leadsOf(get(), actorId, t.companyId)
+          tell.filter((w) => w !== actorId).forEach((w) =>
+            push({ userId: w, companyId: t.companyId, kind: 'status', title: `${nameOf(actorId)} ${did(userOf(actorId), 'أجّلت', 'أجّل')} مهمة لـ ${fmtDay(to)} ${fmtTime(to)}`, body: `${t.title} · السبب: ${why}`, taskId: id }),
+          )
+          return true
+        },
+        acceptPostpone: (id, actorId) => {
+          const t = get().tasks.find((x) => x.id === id)
+          if (!t || !canAcceptPostpone(get(), actorId, t)) return
+          set((s) => ({ tasks: s.tasks.map((x) => (x.id === id ? { ...x, agreedDue: undefined, postpones: x.postpones?.map((p) => (p.okBy || p.by !== x.assigneeId ? p : { ...p, okBy: actorId })) } : x)) }))
+          if (t.assigneeId) push({ userId: t.assigneeId, companyId: t.companyId, kind: 'status', title: `${nameOf(actorId)} ${did(userOf(actorId), 'قبلت', 'قبل')} سبب التأجيل`, body: `${t.title} · الميعاد الجديد هو اللي بيتحسب`, taskId: id })
         },
         removeTask: (id) =>
           set((s) => ({ tasks: s.tasks.filter((t) => t.id !== id), notifications: s.notifications.filter((n) => n.taskId !== id), receipts: s.receipts.filter((r) => r.taskId !== id) })),

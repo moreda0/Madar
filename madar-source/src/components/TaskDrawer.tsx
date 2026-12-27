@@ -6,6 +6,7 @@ import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIO
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { canChangeStep, canTickStep } from '../lib/steps'
 import { seenList, workersOf } from '../lib/receipts'
+import { PostponeCard } from './Postpone'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { toTemplate } from '../lib/templates'
@@ -128,6 +129,7 @@ export function TaskDrawer() {
           </div>
         )}
         {watched && <div className="muted row" style={{ gap: 8, fontSize: 13 }}><Icon name="eye" size={16} />{`وقت ما فتحت المهمة بيظهر لـ ${users[task.creatorId]?.name ?? 'اللي طلبها'} ولمديرينك`}</div>}
+        <PostponeCard key={task.id} task={task} />
 
         {assignee && assignee.id !== me && (
           waNumber(assignee.phone) ? (
