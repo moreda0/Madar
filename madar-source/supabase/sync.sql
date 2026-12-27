@@ -39,6 +39,7 @@ create index if not exists records_updated_idx on public.records (updated_at);
 create index if not exists records_company_idx on public.records ((data ->> 'companyId'), kind);
 create index if not exists records_user_idx    on public.records ((data ->> 'userId'), kind);
 create index if not exists records_task_idx    on public.records ((data ->> 'taskId')) where kind = 'notifications';
+create index if not exists records_receipt_idx on public.records ((coalesce(data ->> 'taskId', data ->> 'postId'))) where kind = 'receipts';
 create index if not exists records_meeting_idx on public.records ((data ->> 'meetingId')) where kind = 'tasks';
 create index if not exists records_email_idx   on public.records (lower(data ->> 'email')) where kind = 'users';
 
@@ -207,6 +208,12 @@ create policy records_read on public.records for select to authenticated using (
       when 'meetings' then data ->> 'companyId' = any ((select private.my_seen_companies())::text[])
         or (data ->> 'companyId' = any ((select private.my_companies())::text[]) and (
           data ->> 'createdBy' = (select private.me()) or data -> 'attendeeIds' ? (select private.me()) or id = any ((select private.my_meetings())::text[])))
+      when 'posts' then data ->> 'companyId' = any ((select private.my_seen_companies())::text[])
+        or (data ->> 'companyId' = any ((select private.my_companies())::text[]) and data -> 'toIds' ? (select private.me()))
+      -- who opened a task or confirmed an announcement: themselves, whoever asked them, and whoever sees their work
+      when 'receipts' then data ->> 'userId' = (select private.me()) or data ->> 'byId' = (select private.me())
+        or data ->> 'companyId' = any ((select private.my_seen_companies())::text[])
+        or (data ->> 'companyId') || ':' || (data ->> 'userId') = any ((select private.my_seen_people())::text[])
       else false end
   end
 );
@@ -397,6 +404,53 @@ begin
 end $$;
 
 /*
+ A task's deadline. Whoever may edit the task sets it freely. The person doing it can only put it off: before it passes,
+ with a reason, twice in one task and a week further at most each time. `agreedDue` keeps the deadline they were given,
+ and the delivery score goes by it until someone who may edit the task accepts the reason or sets a date themselves.
+ The history can't be rewritten. src/lib/postpone.ts shows people the same rules.
+*/
+create or replace function private.guard_due(cur jsonb, nw jsonb, p_full boolean, p_me text) returns jsonb
+language plpgsql stable as $$
+declare
+  olds jsonb := case when jsonb_typeof(cur -> 'postpones') = 'array' then cur -> 'postpones' else '[]' end;
+  news jsonb := case when jsonb_typeof(nw -> 'postpones') = 'array' then nw -> 'postpones' else '[]' end;
+  agreed text := cur ->> 'agreedDue'; mine boolean := coalesce(cur ->> 'assigneeId' = p_me, false);
+  due timestamptz := (cur ->> 'dueAt')::timestamptz; upto timestamptz; n jsonb; used int; added int := 0;
+begin
+  if cur is null then return nw - 'postpones' - 'agreedDue'; end if;
+  if coalesce(p_full, false) then
+    if nw ->> 'dueAt' is distinct from cur ->> 'dueAt' or nw ->> 'assigneeId' is distinct from cur ->> 'assigneeId' then
+      agreed := null;
+    elsif agreed is not null and not nw ? 'agreedDue' and not mine then
+      -- accepting: every reason of this person, and only ones that were seen
+      if exists (select 1 from jsonb_array_elements(olds) o where o ->> 'by' = cur ->> 'assigneeId' and not o ? 'okBy'
+        and not exists (select 1 from jsonb_array_elements(news) x where x ->> 'id' = o ->> 'id' and x ? 'okBy')) then perform private.no('postpone-changed'); end if;
+      select jsonb_agg(case when o ->> 'by' = cur ->> 'assigneeId' and not o ? 'okBy' then o || jsonb_build_object('okBy', p_me) else o end order by i) into olds
+        from jsonb_array_elements(olds) with ordinality x(o, i);
+      agreed := null;
+    end if;
+  elsif mine then
+    select count(*) into used from jsonb_array_elements(olds) o where o ->> 'by' = p_me;
+    for n in select x from jsonb_array_elements(news) x where not exists (select 1 from jsonb_array_elements(olds) o where o ->> 'id' = x ->> 'id') loop
+      if due is null or n ->> 'id' is null or (cur ->> 'status' in ('review', 'done') and nw ->> 'status' in ('review', 'done')) then perform private.no('forbidden'); end if;
+      if char_length(trim(coalesce(n ->> 'reason', ''))) not between 5 and 500 then perform private.no('postpone-reason'); end if;
+      if (n ->> 'from')::timestamptz is distinct from due then perform private.no('postpone-changed'); end if;
+      -- a few minutes for the change to get here
+      if now() > (cur ->> 'dueAt')::timestamptz + interval '5 minutes' then perform private.no('postpone-late'); end if;
+      if used + added >= 2 then perform private.no('postpone-limit'); end if;
+      upto := (n ->> 'to')::timestamptz;
+      if upto is null or upto <= due or upto > due + interval '7 days' then perform private.no('forbidden'); end if;
+      olds := olds || jsonb_build_array(jsonb_build_object('id', n ->> 'id', 'by', p_me, 'at', private.iso(now()), 'from', private.iso(due), 'to', private.iso(upto), 'reason', trim(n ->> 'reason')));
+      agreed := coalesce(agreed, cur ->> 'dueAt'); due := upto; added := added + 1;
+    end loop;
+    if added > 0 then nw := nw || jsonb_build_object('dueAt', private.iso(due));
+    elsif nw ->> 'dueAt' is distinct from cur ->> 'dueAt' then perform private.no('forbidden'); end if;
+  end if;
+  return nw - 'postpones' - 'agreedDue' || case when olds = '[]' then '{}' else jsonb_build_object('postpones', olds) end
+    || case when agreed is null then '{}' else jsonb_build_object('agreedDue', agreed) end;
+end $$;
+
+/*
  Checks one change and returns the data to store. Raises when it isn't allowed.
  cur = stored version (null when new), nw = the wanted version, del = removing it.
 */
@@ -489,15 +543,17 @@ begin
       if not owner and role is null then perform private.no('forbidden'); end if;
       if nw ->> 'creatorId' is distinct from me then perform private.no('forbidden'); end if;
       full_ := true;
+      nw := private.guard_due(null, nw, true, me);
     else
       full_ := admin or cur ->> 'creatorId' = me or (role = 'manager' and cur ->> 'assigneeId' is distinct from me and (cur ->> 'unitId' = any (private.my_units()) or (c || ':' || (cur ->> 'assigneeId')) = any (private.my_people())));
       if del then
         if not admin and cur ->> 'creatorId' is distinct from me then perform private.no('forbidden'); end if;
         return cur;
       end if;
+      nw := private.guard_due(cur, nw, full_, me);
       if not full_ then
         if role is null then perform private.no('forbidden'); end if;
-        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{status,completedAt,submittedAt,reviewedAt,reviewedBy,subtasks,comments}');
+        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{dueAt,agreedDue,postpones,status,completedAt,submittedAt,reviewedAt,reviewedBy,subtasks,comments}');
         elsif private.needs_receipt(cur) and c || ':' || (cur ->> 'assigneeId') = any (private.my_reviewed()) then
           -- its reviewer: says it's good or sends it back, once it is handed in. Their own step in it too
           perform private.only(cur, nw, case when cur ->> 'status' = 'review' and nw ->> 'status' <> 'todo' then '{status,completedAt,submittedAt,reviewedAt,reviewedBy,comments}'::text[] else '{comments}' end
@@ -651,6 +707,41 @@ begin
     return nw;
   end if;
 
+  -- announcements: from the company's general managers to people in it. Once sent, the words don't change
+  if k = 'posts' then
+    if not admin then perform private.no('forbidden'); end if;
+    if del then return cur; end if;
+    if cur is not null then
+      perform private.only(cur, nw, '{remindedAt}');
+      return nw || jsonb_build_object('remindedAt', private.sane(coalesce(nw ->> 'remindedAt', private.iso(now())), (cur ->> 'at')::timestamptz));
+    end if;
+    if nw ->> 'authorId' is distinct from me then perform private.no('forbidden'); end if;
+    if not exists (select 1 from records r where r.kind = 'companies' and r.id = c and not r.deleted) then perform private.no('forbidden'); end if;
+    if coalesce(trim(nw ->> 'title'), '') = '' or length(nw ->> 'title') > 200 or length(nw ->> 'body') > 5000 then perform private.no('bad-post'); end if;
+    if jsonb_typeof(nw -> 'toIds') is distinct from 'array' or nw -> 'toIds' = '[]' then perform private.no('bad-post'); end if;
+    if exists (select 1 from jsonb_array_elements(nw -> 'toIds') x where jsonb_typeof(x) <> 'string' or private.role_of(x #>> '{}', c) is null) then perform private.no('not-in-company'); end if;
+    return nw - 'remindedAt' || jsonb_build_object('at', private.sane(coalesce(nw ->> 'at', private.iso(now())), now() - interval '1 day'));
+  end if;
+
+  -- "I opened this task" / "I read this": each person for themselves, once, and only for what was sent to them.
+  -- Everything but the time comes from the task or the announcement itself
+  if k = 'receipts' then
+    if del then perform private.no('forbidden'); end if;
+    if cur is not null then return cur; end if;
+    if nw ? 'postId' then
+      select data into comp from records where kind = 'posts' and id = nw ->> 'postId' and not deleted;
+      if comp is null or not coalesce(comp -> 'toIds' ? me, false) then perform private.no('forbidden'); end if;
+      nw := jsonb_build_object('postId', comp ->> 'id', 'byId', comp ->> 'authorId', 'at', private.sane(coalesce(nw ->> 'at', private.iso(now())), (comp ->> 'at')::timestamptz));
+    else
+      select data into comp from records where kind = 'tasks' and id = nw ->> 'taskId' and not deleted;
+      if comp is null or comp ->> 'creatorId' = me or not coalesce(comp ->> 'assigneeId' = me or (comp ->> 'companyId') || ':' || me = any (private.step_people(comp)), false) then perform private.no('forbidden'); end if;
+      nw := jsonb_build_object('taskId', comp ->> 'id', 'byId', comp ->> 'creatorId', 'at', private.sane(coalesce(nw ->> 'at', private.iso(now())), (comp ->> 'createdAt')::timestamptz));
+    end if;
+    if private.role_of(me, comp ->> 'companyId') is null then perform private.no('forbidden'); end if;
+    if rid <> (comp ->> 'id') || ':' || me then perform private.no('bad-id'); end if;
+    return nw || jsonb_build_object('id', rid, 'userId', me, 'companyId', comp ->> 'companyId');
+  end if;
+
   perform private.no('bad-kind');
   return null;
 end $$;
@@ -670,7 +761,7 @@ begin
     kind := k; id := rid; ok := true; reason := null;
     begin
       if rid is null or k is null or jsonb_typeof(nw) is distinct from 'object' then perform private.no('bad-row'); end if;
-      if k not in ('users','companies','units','memberships','tasks','notifications','attendance','kpis','ratings','reviews','promotions','meetings','leaves') then perform private.no('bad-kind'); end if;
+      if k not in ('users','companies','units','memberships','tasks','notifications','attendance','kpis','ratings','reviews','promotions','meetings','leaves','posts','receipts') then perform private.no('bad-kind'); end if;
       if k <> 'memberships' and nw ->> 'id' is distinct from rid then perform private.no('bad-id'); end if;
       select * into cur from records x where x.kind = k and x.id = rid for update;
       if restore then
@@ -770,6 +861,10 @@ begin
     update records set deleted = true, deleted_with = new.id where data ->> 'companyId' = new.id and kind <> 'companies' and not deleted;
   elsif new.kind = 'tasks' and gone then
     update records set deleted = true, deleted_with = new.deleted_with where kind = 'notifications' and data ->> 'taskId' = new.id and not deleted;
+    update records set deleted = true, deleted_with = new.deleted_with where kind = 'receipts' and coalesce(data ->> 'taskId', data ->> 'postId') = new.id and not deleted;
+  elsif new.kind = 'posts' and gone then
+    update records set deleted = true, deleted_with = new.deleted_with where not deleted and ((kind = 'notifications' and data ->> 'postId' = new.id)
+      or (kind = 'receipts' and coalesce(data ->> 'taskId', data ->> 'postId') = new.id));
   elsif new.kind = 'users' then
     if tg_op = 'UPDATE' then
       old_e := lower(nullif(trim(old.data ->> 'email'), ''));
@@ -786,7 +881,7 @@ begin
 end $$;
 drop trigger if exists records_after on public.records;
 create trigger records_after after insert or update on public.records
-  for each row when (new.kind in ('companies', 'tasks', 'users', 'memberships')) execute function private.records_after();
+  for each row when (new.kind in ('companies', 'tasks', 'posts', 'users', 'memberships')) execute function private.records_after();
 
 -- ---------- getting in ----------
 

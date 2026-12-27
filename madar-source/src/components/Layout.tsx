@@ -1,10 +1,11 @@
-import { Suspense, useEffect, useState } from 'react'
+import { lazy, Suspense, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { useStore, useUI } from '../lib/store'
 import { useMe, useMyCompanies } from '../lib/access'
 import { Avatar, CompanyChips, ConfirmDialog, Overlay, Toasts, useUnreadCount } from './ui'
 import { SyncDot, logoutEverywhere, syncOn } from './Sync'
 import { Icon } from './Icon'
+import { PostBanner, PostReader } from './Post'
 import { TaskDrawer } from './TaskDrawer'
 import { MyProfile } from './MyProfile'
 import { NewTaskModal } from './TaskForm'
@@ -15,10 +16,13 @@ import { useStorageProblem } from '../lib/storage'
 import { useIsOwner, useSync } from '../lib/sync'
 import { roleLabel } from '../lib/utils'
 
+const VoiceTasks = lazy(() => import('./VoiceTasks'))
+
 const NAV = [
   { to: '/', label: 'اليوم', icon: 'today', end: true },
   { to: '/assistant', label: 'مساعد مدار', icon: 'sparkle' },
   { to: '/tasks', label: 'المهام', icon: 'tasks' },
+  { to: '/announcements', label: 'الإعلانات', icon: 'megaphone' },
   { to: '/meetings', label: 'الاجتماعات', short: 'اجتماعات', icon: 'mic' },
   { to: '/attendance', label: 'الحضور', icon: 'pin' },
   { to: '/performance', label: 'الأداء', icon: 'chart' },
@@ -34,6 +38,7 @@ const TITLES: Record<string, string> = {
   '/': 'اليوم',
   '/assistant': 'مساعد مدار',
   '/tasks': 'المهام',
+  '/announcements': 'الإعلانات',
   '/meetings': 'الاجتماعات',
   '/attendance': 'الحضور والانصراف',
   '/notifications': 'التنبيهات',
@@ -50,6 +55,7 @@ export function Layout() {
   const unread = useUnreadCount()
   const openNewTask = useUI((s) => s.openNewTask)
   const openTaskId = useUI((s) => s.openTaskId)
+  const voice = useUI((s) => s.voice)
   const loc = useLocation()
   const nav = useNavigate()
   // #/tasks?t=<id> (the link inside WhatsApp messages) opens that task
@@ -152,6 +158,7 @@ export function Layout() {
               <span>الجهاز مش راضي يحفظ البيانات (المساحة خلصانة أو المتصفح في وضع خاص). فضّي مساحة قبل ما تقفل مدار، عشان مفيش حاجة تضيع.</span>
             </div>
           )}
+          <PostBanner />
           <Suspense fallback={null}><Outlet /></Suspense>
         </main>
       </div>
@@ -193,9 +200,11 @@ export function Layout() {
 
       {profile && me && <MyProfile role={roleLabel(topRole, me)} onClose={() => setProfile(false)} />}
 
+      <PostReader />
       <TaskDrawer key={openTaskId ?? 'none'} />
       <NewTaskModal />
       <TemplatesModal />
+      {voice && <Suspense fallback={null}><VoiceTasks onClose={() => useUI.getState().openVoice(false)} /></Suspense>}
       <ConfirmDialog />
       <Toasts />
     </div>

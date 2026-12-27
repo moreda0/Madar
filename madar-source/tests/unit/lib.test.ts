@@ -10,6 +10,7 @@ import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
 import { dailyText, dayEnded } from '../../src/lib/daily'
 import { owner, reviewerOf, tapStatus, waitsFor } from '../../src/lib/review'
+import { pendingPosts, postStatus, SEEN_SINCE, seenList } from '../../src/lib/receipts'
 import { did } from '../../src/lib/words'
 import { canTickStep } from '../../src/lib/steps'
 import { cleanTemplate, dueIn, fromTemplate, moveSteps, STARTERS, templatesOf, toTemplate, workDaysBetween } from '../../src/lib/templates'
@@ -17,6 +18,7 @@ import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
+import { toReview, whoIs, type SaidTask } from '../../src/lib/voice'
 import { buildReport, defaultReportMonth, reportMonths, reportTasks } from '../../src/lib/report'
 import { buildSeed } from '../../src/lib/seed'
 import { emptyData, useStore } from '../../src/lib/store'
@@ -137,6 +139,54 @@ describe('monthly score', () => {
     const leave = { id: 'l', userId: 'emp', companyId: 'c', from: '2026-12-20T22:00:00Z', to: '2026-12-21T22:00:00Z', type: 'x', source: 'madar' as const }
     const with_ = (status: 'pending' | 'approved') => part(score([], [a], { companies: [c], leaves: [{ ...leave, status }] }), 'punctuality')!
     expect(with_('approved')).toBeGreaterThan(with_('pending'))
+  })
+})
+
+describe('putting a deadline off', () => {
+  const now = new Date('2026-12-20T12:00:00Z')
+  const score = (p: Partial<Task>, key = '2026-12', at = now) => monthScore({ tasks: [task(p)], attendance: [], ratings: [] }, 'emp', 'c', key, at).parts[0].value
+  const off = { agreedDue: '2026-12-10T10:00:00Z', dueAt: '2026-12-15T10:00:00Z' }
+  it('is judged by the first date until the reason is accepted', () => {
+    const done = { status: 'done' as const, completedAt: '2026-12-14T10:00:00Z' }
+    expect(score({ ...off, ...done })).toBe(0)
+    expect(score({ ...off, agreedDue: undefined, ...done })).toBe(1)
+    expect(score({ ...off, ...done, submittedAt: '2026-12-09T10:00:00Z' })).toBe(1)
+  })
+  it('stays in the month it was due, and is late from the first date', () => {
+    const over = { agreedDue: '2026-12-19T10:00:00Z', dueAt: '2027-01-02T10:00:00Z' }
+    expect(score(over)).toBe(0)
+    expect(score(over, '2027-01', new Date('2027-01-10T10:00:00Z'))).toBe(null)
+  })
+  it('steps with no date of their own go by the first one too, and someone else\'s by the new one', () => {
+    const step = { id: 'a', title: 'a', done: true, doneAt: '2026-12-12T10:00:00Z' }
+    expect(score({ ...off, subtasks: [step] })).toBe(0)
+    expect(score({ ...off, assigneeId: 'x', subtasks: [{ ...step, assigneeId: 'emp' }] })).toBe(1)
+  })
+  it('in the app: a reason, before the date, a week at most, twice', () => {
+    const s = useStore.getState
+    const due = new Date(Date.now() + 864e5).toISOString()
+    const plus = (iso: string, d: number) => new Date(Date.parse(iso) + d * 864e5).toISOString()
+    const p = (userId: string, role: 'admin' | 'employee') => ({ userId, companyId: 'c', role })
+    const t = task({ id: 'po', dueAt: due })
+    useStore.setState({ ...emptyData(), users: [{ id: 'mgr', name: 'منار', initials: 'م' }, { id: 'emp', name: 'علي', initials: 'ع' }], memberships: [p('mgr', 'admin'), p('emp', 'employee')], tasks: [t, task({ id: 'late', dueAt: plus(due, -3) })] })
+    const get = () => s().tasks.find((x) => x.id === 'po')!
+    expect(s().postponeTask('po', plus(due, 2), '  ', 'emp')).toBe(false)
+    expect(s().postponeTask('po', plus(due, 8), 'مستني المورد', 'emp')).toBe(false)
+    expect(s().postponeTask('po', plus(due, 2), 'مستني المورد', 'mgr')).toBe(false)
+    expect(s().postponeTask('late', plus(due, 1), 'مستني المورد', 'emp')).toBe(false)
+    expect(s().postponeTask('po', plus(due, 2), 'مستني المورد', 'emp')).toBe(true)
+    expect(get()).toMatchObject({ dueAt: plus(due, 2), agreedDue: due })
+    expect(s().notifications[0]).toMatchObject({ userId: 'mgr', taskId: 'po' })
+    expect(s().notifications[0].body).toContain('مستني المورد')
+    s().acceptPostpone('po', 'emp')
+    expect(get().agreedDue).toBe(due)
+    s().acceptPostpone('po', 'mgr')
+    expect(get()).toMatchObject({ agreedDue: undefined, postpones: [{ okBy: 'mgr' }] })
+    expect(s().notifications[0].userId).toBe('emp')
+    expect(s().postponeTask('po', plus(due, 3), 'لسه مستني', 'emp')).toBe(true)
+    expect(s().postponeTask('po', plus(due, 4), 'لسه مستني', 'emp')).toBe(false)
+    s().updateTask('po', { dueAt: plus(due, 5) }, 'mgr')
+    expect(get().agreedDue).toBe(undefined)
   })
 })
 
@@ -554,5 +604,114 @@ describe('monthly Excel report', () => {
     expect(reportMonths(d, 'c', now)).toEqual(['2026-12', '2026-11'])
     expect(defaultReportMonth(['2027-01', '2026-12'], new Date(2027, 0, 3))).toBe('2026-12')
     expect(defaultReportMonth(['2026-12', '2026-11'], now)).toBe('2026-12')
+  })
+})
+
+describe('"seen" on tasks and announcements that need confirming', () => {
+  const user = (id: string): User => ({ id, name: id, initials: id })
+  const member = (userId: string, role: Membership['role'], unitId?: string, companyId = 'c'): Membership => ({ userId, companyId, role, unitId })
+  beforeEach(() => useStore.setState({
+    ...emptyData(), companies: [day, { ...day, id: 'c2' }], users: ['boss', 'lead', 'emp', 'peer'].map(user),
+    units: [{ id: 'un', companyId: 'c', parentId: null, type: 'team', name: 'T' }],
+    memberships: [member('boss', 'admin'), member('lead', 'manager', 'un'), member('emp', 'employee', 'un'), member('peer', 'employee')],
+  }))
+  const s = () => useStore.getState()
+  const work = (over: Partial<Task> = {}) => s().addTask({ companyId: 'c', title: 'x', description: '', status: 'todo', priority: 'medium', creatorId: 'boss', assigneeId: 'emp', remindBefore: 0, subtasks: [], ...over }, over.creatorId ?? 'boss')
+  const task = (id: string) => s().tasks.find((t) => t.id === id)!
+
+  it('keeps the first time, for whoever has work in the task only', () => {
+    const id = work({ subtasks: [{ id: 'a', title: 'a', done: false, assigneeId: 'peer' }] })
+    for (const u of ['boss', 'lead', 'emp', 'emp']) s().seeTask(id, u)
+    expect(s().receipts.map((r) => r.id)).toEqual([`${id}:emp`])
+    expect(seenList(s(), 'boss', task(id)).map((x) => [x.userId, !!x.at])).toEqual([['emp', true], ['peer', false]])
+  })
+  it('tells whoever asked and whoever leads them, nobody else', () => {
+    const id = work()
+    expect(seenList(s(), 'lead', task(id))).toHaveLength(1)
+    expect(seenList(s(), 'emp', task(id))).toHaveLength(0)
+    const asked = work({ creatorId: 'emp', assigneeId: 'peer' })
+    expect(seenList(s(), 'emp', task(asked))).toHaveLength(1)
+    expect(seenList(s(), 'lead', task(asked))).toHaveLength(0)
+  })
+  it('says nothing about older tasks nobody was watching', () => {
+    const old = { ...task(work()), createdAt: new Date(Date.parse(SEEN_SINCE) - 1000).toISOString() }
+    expect(seenList(s(), 'boss', old)).toHaveLength(0)
+  })
+  it('an announcement waits for each person, and only the rest are reminded', () => {
+    const id = s().addPost({ companyId: 'c', title: 'T', body: '', toIds: ['boss', 'lead', 'emp', 'peer'] }, 'boss')
+    expect(s().posts[0].toIds).toEqual(['lead', 'emp', 'peer'])
+    expect(s().notifications).toHaveLength(3)
+    s().confirmPost(id, 'emp')
+    s().confirmPost(id, 'boss') // not asked
+    expect(s().notifications.find((n) => n.userId === 'emp')!.read).toBe(true)
+    expect(pendingPosts(s(), 'emp')).toHaveLength(0)
+    expect(pendingPosts(s(), 'peer')).toHaveLength(1)
+    expect(s().remindPost(id)).toBe(2)
+    expect(s().notifications.filter((n) => n.userId === 'emp')).toHaveLength(1)
+    s().removeMembership('peer', 'c')
+    expect(pendingPosts(s(), 'peer')).toHaveLength(0)
+    expect(postStatus(s(), s().posts[0])).toMatchObject({ read: [{ userId: 'emp' }], waiting: ['lead'] })
+    s().removePost(id)
+    expect([s().posts, s().receipts, s().notifications]).toEqual([[], [], []])
+  })
+})
+
+describe('tasks said out loud', () => {
+  const u = (id: string, name: string): User => ({ id, name, initials: '' })
+  const users = [u('me', 'منار علي'), u('m1', 'منة الجنتيري'), u('m2', 'منه البرعي'), u('s', 'سارة أحمد'), u('a', 'أحمد سمير'), u('r', 'عبد الرحمن فؤاد'), u('k', 'كريم عادل')]
+  const co = (id: string): Company => ({ ...day, id, name: id })
+  const team = { me: 'me', users, units: [], companies: [co('c'), co('d')], memberships: [
+    { userId: 'me', companyId: 'c', role: 'admin' }, { userId: 'me', companyId: 'd', role: 'admin' },
+    ...['m1', 'm2', 's', 'a', 'r'].map((userId) => ({ userId, companyId: 'c', role: 'employee' as const })), { userId: 'k', companyId: 'd', role: 'employee' },
+  ] as Membership[] }
+  const task = (p: Partial<SaidTask>): SaidTask => ({ title: 'مهمة', description: '', who: null, companyId: null, dueAt: null, priority: 'medium', ...p })
+  const who = (name: string, said = name) => whoIs(name, said, users)
+
+  it('knows a name however it was written down', () => {
+    expect(who('سارة')).toBe('s')
+    expect(who('ساره')).toBe('s')
+    expect(who('سارة', 'ابعت لسارة العرض')).toBe('s')
+    expect(who('لسارة')).toBe('s')
+    expect(who('الأستاذ كريم')).toBe('k')
+    expect(who('عبدالرحمن')).toBe('r')
+    expect(who('الجنتيري')).toBe('m1')
+  })
+  it('a first name wins over the same word in a family name', () => expect(who('أحمد')).toBe('a'))
+  it('two people it could be, or nobody known: left empty', () => {
+    expect(who('منة')).toBe('')
+    expect(who('منة البرعي')).toBe('m2')
+    expect(who('هشام')).toBe('')
+  })
+  it('a name that was never said is a guess', () => expect(whoIs('سارة', 'لازم نبعت العرض بكرة', users)).toBe(''))
+  it('names kept in English letters', () => {
+    const en = ['Darine Adel', 'محمد رضا', 'Ibrahim Samy', 'Mohammad Ali', 'Menna Elgantiry', 'Menna Alboraey', 'Hoda Nabil', 'Alaa Fathy', 'Aya Samir', 'Osama Taha', 'Mostafa Elghobashy', 'Wafaa Said', 'Youssef Karim'].map((n) => u(n, n))
+    const is = (name: string) => whoIs(name, name, en)
+    expect(['دارين', 'إبراهيم', 'هدى', 'علاء', 'آية', 'أسامة', 'مصطفى', 'وفاء', 'يوسف', 'لهدى'].map(is)).toEqual(['Darine Adel', 'Ibrahim Samy', 'Hoda Nabil', 'Alaa Fathy', 'Aya Samir', 'Osama Taha', 'Mostafa Elghobashy', 'Wafaa Said', 'Youssef Karim', 'Hoda Nabil'])
+    expect(is('محمد رضا')).toBe('محمد رضا')
+    expect(is('منة الجنتيري')).toBe('Menna Elgantiry')
+    expect(is('منة البرعي')).toBe('Menna Alboraey')
+    // the server answered with the team's spelling: what was said still decides
+    expect(whoIs('Ibrahim Samy', 'ومهم أوي إبراهيم يراجع الفاتورة', en)).toBe('Ibrahim Samy')
+    expect(whoIs('Menna Elgantiry', 'ومنة تبعت العرض', en)).toBe('')
+    expect(whoIs('Hoda Nabil', 'حد يبعت العرض', en)).toBe('')
+    // two people, or a different name that only looks close
+    expect(['محمد', 'منة', 'علي', 'محمود', 'أيمن', 'نور'].map(is)).toEqual(['', '', '', '', '', ''])
+    expect(is('الغباشي')).toBe('Mostafa Elghobashy')
+  })
+  it('nobody named stays empty', () => {
+    expect(toReview([task({})], 'سارة عندها شغل', team, 'c')[0].assigneeId).toBe('')
+    expect(toReview([task({ who: 'أنا' })], 'فكرني أراجع العقد', team, 'c')[0].assigneeId).toBe('me')
+  })
+  it('the company: the one said, else the usual one, else where the person is', () => {
+    const at = (p: Partial<SaidTask>) => { const [t] = toReview([task(p)], 'كريم سارة', team, 'c'); return [t.companyId, t.assigneeId] }
+    expect(at({ who: 'سارة' })).toEqual(['c', 's'])
+    expect(at({ who: 'كريم' })).toEqual(['d', 'k'])
+    expect(at({ who: 'سارة', companyId: 'd' })).toEqual(['d', ''])
+    expect(at({ companyId: 'nope' })).toEqual(['c', ''])
+  })
+  it('drops what makes no sense', () => {
+    const list = toReview([task({ title: ' ' }), task({ dueAt: 'بكرة', priority: 'x' })], '', team, 'c')
+    expect(list).toHaveLength(1)
+    expect(list[0]).toMatchObject({ dueAt: undefined, priority: 'medium' })
   })
 })

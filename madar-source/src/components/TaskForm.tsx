@@ -55,6 +55,7 @@ export function NewTaskModal() {
         submitLabel="ضيف المهمة"
         onCancel={close}
         allowGroup
+        onVoice={() => { close(); useUI.getState().openVoice(true) }}
         templates={{ start: preset.templateId, dueAt: preset.dueAt }}
         onSubmit={(t, group) => {
           if (group) {
@@ -79,8 +80,9 @@ export function NewTaskModal() {
 type Draft = Omit<Task, 'id' | 'createdAt' | 'comments'>
 
 /** allowGroup: a new task can go to several people. Then onSubmit gets their ids, two or more.
+ *  onVoice: leaves the form to say the tasks instead.
  *  templates: a new task can start from one. start = already picked, dueAt = a deadline to keep */
-export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup, templates }: { initial: Draft | Task; allowGroup?: boolean; templates?: { start?: ID; dueAt?: string }; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
+export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup, templates, onVoice }: { onVoice?: () => void; initial: Draft | Task; allowGroup?: boolean; templates?: { start?: ID; dueAt?: string }; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
   const [newSub, setNewSub] = useState('')
   const [group, setGroup] = useState<ID[] | null>(null)
   const me = useStore((s) => s.currentUserId)!
@@ -136,6 +138,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGrou
       <div className="row">
         <h2>{submitLabel === 'احفظ' ? 'تعديل المهمة' : 'مهمة جديدة'}</h2>
         <span className="spacer" />
+        {onVoice && <button type="button" className="btn sm" onClick={onVoice}><Icon name="mic" size={16} /> قولهم بالصوت</button>}
         <button type="button" className="btn ghost icon" onClick={onCancel} aria-label="إغلاق"><Icon name="close" /></button>
       </div>
       {ready.length > 0 && (

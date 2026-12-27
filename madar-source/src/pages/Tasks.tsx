@@ -40,6 +40,7 @@ export function Tasks() {
           <button className={view === 'calendar' ? 'on' : ''} aria-pressed={view === 'calendar'} onClick={() => setView('calendar')}><Icon name="calendar" size={16} /> تقويم</button>
         </div>
         <button className="btn sm" onClick={() => useUI.getState().openTemplates({})}><Icon name="review" size={16} /> قوالب</button>
+        <button className="btn sm" onClick={() => useUI.getState().openVoice(true)}><Icon name="mic" size={16} /> قول مهامك</button>
         <span className="spacer" />
         <div className="row wrap" style={{ gap: 8 }}>
           <div style={{ position: 'relative' }}>
