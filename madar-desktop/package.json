@@ -1,8 +1,8 @@
 {
   "name": "madar-desktop",
   "private": true,
-  "version": "0.1.0",
-  "description": "مدار على سطح المكتب: المهمة الجديدة بتجري فوق أي برنامج مفتوح",
+  "version": "0.2.0",
+  "description": "مدار على سطح المكتب: المهمة الجديدة بييجي بيها رائد فضاء فوق أي برنامج مفتوح",
   "author": "Madar",
   "main": "main.js",
   "scripts": {
@@ -20,6 +20,8 @@
     "files": [
       "*.js",
       "overlay.html",
+      "film/**",
+      "fonts/**",
       "icon.png"
     ],
     "electronLanguages": [

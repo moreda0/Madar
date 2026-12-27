@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path')
 
 const SITE = (!app.isPackaged && process.env.MADAR_URL) || 'https://moreda0.github.io/Madar/'
 const ICON = path.join(__dirname, 'icon.png')
-const SHOW_MS = 12000, STRIP = 430, QUIET_MS = 60 * 60e3
+const SHOW_MS = 12000, STRIP = 704, QUIET_MS = 60 * 60e3
 
 if (!app.requestSingleInstanceLock()) app.quit()
 app.setAppUserModelId('app.madar.desktop')
