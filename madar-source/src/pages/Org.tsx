@@ -187,6 +187,32 @@ function UnitModal({ company, unit, parentId, onClose }: { company: Company; uni
 
 /* ---------- team ---------- */
 
+/** Saves on leaving the box or Enter; Escape or an empty box brings the old name back. */
+function NameInput({ user }: { user: User }) {
+  const updateUser = useStore((s) => s.updateUser)
+  return (
+    <input
+      className="input"
+      dir="auto"
+      style={{ minHeight: 36, minWidth: 190, padding: '6px 10px' }}
+      key={user.name}
+      defaultValue={user.name}
+      title={user.name}
+      aria-label={`اسم ${user.name}`}
+      onKeyDown={(e) => {
+        if (e.nativeEvent.isComposing) return
+        if (e.key === 'Escape') e.currentTarget.value = user.name
+        if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur()
+      }}
+      onBlur={(e) => {
+        const name = e.target.value.trim().replace(/\s+/g, ' ')
+        if (name && name !== user.name) updateUser(user.id, { name, initials: initialsOf(name) })
+        else e.target.value = user.name
+      }}
+    />
+  )
+}
+
 function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
   const users = useUserMap()
   const allUsers = useStore((s) => s.users)
@@ -238,7 +264,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
               const openCount = tasks.filter((t) => t.companyId === company.id && t.assigneeId === m.userId && t.status !== 'done').length
               return (
                 <tr key={m.userId}>
-                  <td><span className="row" style={{ gap: 8 }}><Avatar user={u} size="sm" />{u?.name}{m.userId === me && <span className="muted"> (أنا)</span>}</span></td>
+                  <td><span className="row" style={{ gap: 8 }}><Avatar user={u} size="sm" />{isAdmin && u ? <NameInput user={u} /> : u?.name}{m.userId === me && <span className="muted"> (أنا)</span>}</span></td>
                   {isOwner && <td><CompanyPick user={u} company={company} companies={companies} theirs={everyone.filter((x) => x.userId === m.userId).map((x) => x.companyId)} fixed={m.userId === me} onPick={(to) => setMoving({ user: u, to })} /></td>}
                   {isAdmin && (
                     <td><select className="select" style={{ minHeight: 36, minWidth: 90, padding: '6px 10px' }} value={u?.gender ?? 'm'} onChange={(e) => updateUser(m.userId, { gender: e.target.value as 'f' | 'm' })} aria-label={`نوع ${u?.name}`}>
