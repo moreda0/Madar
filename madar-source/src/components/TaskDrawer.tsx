@@ -7,6 +7,7 @@ import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { canChangeStep, canTickStep } from '../lib/steps'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
+import { TaskFiles } from './TaskFiles'
 import { taskMessage, waLink, waNumber } from '../lib/whatsapp'
 
 export function TaskDrawer() {
@@ -180,6 +181,8 @@ export function TaskDrawer() {
             </form>}
           </div>
         </section>
+
+        <TaskFiles key={task.id} taskId={task.id} />
 
         <section className="stack">
           <h3>التعليقات</h3>

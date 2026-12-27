@@ -11,6 +11,7 @@ import { Icon } from '../components/Icon'
 import { deletedCompanies, downloadBackup, parseBackup, readServerBackup, restoreBackup, restoreCompany, serverBackups, useIsOwner, useSync, type DeletedCompany, type ServerBackup } from '../lib/sync'
 import { SyncCard, logoutEverywhere, syncOn } from '../components/Sync'
 import { OdooCard } from '../components/OdooCard'
+import { FilesCard } from '../components/FilesCard'
 
 type InstallEvent = Event & { prompt: () => Promise<void>; userChoice: Promise<{ outcome: string }> }
 let deferredInstall: InstallEvent | null = null
@@ -174,6 +175,7 @@ export function Settings() {
       <SyncCard />
 
       <OdooCard />
+      {isOwner && <FilesCard />}
 
       <div className="card stack" style={{ gap: 12 }}>
         <div className="row"><Icon name="whatsapp" /><h2 style={{ flex: 1 }}>تنبيهات واتساب</h2></div>

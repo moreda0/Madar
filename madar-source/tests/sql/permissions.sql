@@ -84,6 +84,34 @@ do $$ declare p text; begin
 end $$;
 select t.as('stranger'), t.ok('used code is dead', claim_workspace((select invite_code from t.codes where email = 'emp@x.co')) = 'not-invited');
 
+-- files on tasks: seen with the task, added by whoever may comment, removed by whoever added them or the admin
+reset role;
+insert into records (kind, id, data) values
+ ('tasks', 'tf', '{"id":"tf","companyId":"c1","title":"F","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[],"comments":[]}'),
+ ('tasks', 'tg', '{"id":"tg","companyId":"c2","title":"G","creatorId":"u1","assigneeId":"u6","status":"todo","subtasks":[],"comments":[]}');
+insert into file_stores (company_id, url, login, api_key) values ('c1', 'https://o', 'a', 'secret-key');
+insert into task_files (task_id, company_id, name, mime, size, uploaded_by, odoo_id) values ('tf', 'c1', 'a.pdf', 'application/pdf', 5, 'u4', 1), ('tf', 'c1', 'b.pdf', 'application/pdf', 5, 'u2', 2);
+create function t.files(p text) returns text language plpgsql as $$ declare r jsonb; begin
+  r := task_files_of(p);
+  return concat_ws(' ', r ->> 'on', r ->> 'canAdd', (select string_agg((f ->> 'name') || ':' || (f ->> 'canDelete'), ',' order by f ->> 'name') from jsonb_array_elements(r -> 'files') f));
+exception when insufficient_privilege then return 'no'; end $$;
+grant execute on function t.files(text) to authenticated;
+set role authenticated;
+select t.as('emp'), t.ok('files: the person doing it', t.files('tf') = 'true true a.pdf:true,b.pdf:false');
+select t.as('admin'), t.ok('files: admin', t.files('tf') = 'true true a.pdf:true,b.pdf:true');
+select t.as('lead'), t.ok('files: their manager', t.files('tf') = 'true true a.pdf:false,b.pdf:false');
+select t.as('owner'), t.ok('files: a company with no link', t.files('tg') = 'false true');
+select t.as('peer'), t.ok('files: a colleague who does not see the task', t.files('tf') = 'no');
+select t.as('other'), t.ok('files: another company', t.files('tf') = 'no'), t.ok('files: no such task', t.files('zz') = 'no');
+select t.as('stranger'), t.ok('files: not a member', t.files('tf') = 'no');
+reset role; update records set data = data || '{"role":"viewer"}' where id = 'u5:c1'; set role authenticated;
+select t.as('peer'), t.ok('files: a viewer opens and never adds', t.files('tf') = 'true false a.pdf:false,b.pdf:false');
+select t.ok('files: tables closed', not has_table_privilege('authenticated', 'file_stores', 'select') and not has_table_privilege('authenticated', 'task_files', 'select') and not has_table_privilege('authenticated', 'task_files', 'insert') and not has_table_privilege('anon', 'file_stores', 'select') and not has_function_privilege('anon', 'task_files_of(text)', 'execute'));
+reset role;
+update records set data = data || '{"role":"employee"}' where id = 'u5:c1';
+delete from records where id in ('tf', 'tg');
+set role authenticated;
+
 -- reading
 select t.as('emp'), t.ok('emp tasks', t.sees('tasks') = 't1');
 select t.ok('emp people', t.sees('users') = 'u1,u2,u3,u4,u5'), t.ok('emp companies', t.sees('companies') = 'c1'), t.ok('emp ratings', t.sees('ratings') = 'r1');
