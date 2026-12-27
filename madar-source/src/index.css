@@ -208,6 +208,10 @@ h3 { font-size: 16px; }
 .select option { background: var(--bg-2); }
 input[type='datetime-local'], input[type='time'] { color-scheme: light; }
 
+.group-pick { grid-column: 1 / -1; }
+.group-people { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0 12px; max-height: 240px; overflow-y: auto; border: 1px solid var(--line); border-radius: 14px; padding: 4px 12px; }
+.group-people label { display: flex; align-items: center; gap: 10px; min-height: 40px; cursor: pointer; }
+.group-people input { width: 18px; height: 18px; flex: none; accent-color: var(--cyan-2); }
 .seg { display: inline-flex; padding: 4px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); gap: 2px; }
 .seg button {
   min-height: 36px; padding: 0 14px; border-radius: 10px; border: 0; background: transparent; color: var(--soft); cursor: pointer;

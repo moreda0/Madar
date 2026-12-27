@@ -72,6 +72,8 @@ interface Actions {
   removeMembership: (userId: ID, companyId: ID) => void
 
   addTask: (t: Omit<Task, 'id' | 'createdAt' | 'comments'>, actorId: ID) => ID
+  /** the same work for several people: each gets their own copy, to finish and be scored on alone */
+  addTaskFor: (t: Omit<Task, 'id' | 'createdAt' | 'comments' | 'assigneeId'>, assigneeIds: ID[], actorId: ID) => ID[]
   updateTask: (id: ID, patch: Partial<Task>, actorId: ID) => void
   removeTask: (id: ID) => void
   addComment: (taskId: ID, userId: ID, text: string) => void
@@ -221,6 +223,7 @@ export const useStore = create<State>()(
             push({ userId: t.assigneeId, companyId: t.companyId, kind: 'assigned', title: `${nameOf(actorId)} ${peer ? `${did(userOf(actorId), 'طلبت', 'طلب')} منك مهمة جديدة` : `${did(userOf(actorId), 'كلّفتك', 'كلّفك')} بمهمة جديدة`}`, body: t.title, taskId: id })
           return id
         },
+        addTaskFor: (t, assigneeIds, actorId) => [...new Set(assigneeIds)].map((assigneeId) => get().addTask({ ...t, assigneeId, subtasks: t.subtasks.map((x) => ({ ...x, id: uid('s_') })) }, actorId)),
         updateTask: (id, patch, actorId) => {
           const before = get().tasks.find((t) => t.id === id)
           if (!before) return

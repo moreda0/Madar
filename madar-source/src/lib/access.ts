@@ -121,6 +121,22 @@ export function assignableUsers(
   return s.users.filter((u) => ids.includes(u.id))
 }
 
+/** Ready-made picks for giving one task to several people: every employee and manager, then each unit with everyone under it. Never the person picking */
+export function taskGroups(
+  s: { units: OrgUnit[]; memberships: Membership[]; users: User[] },
+  userId: ID,
+  companyId: ID,
+): { id: ID; name: string; ids: ID[] }[] {
+  const allowed = new Set(assignableUsers(s, userId, companyId).map((u) => u.id))
+  const people = s.memberships.filter((m) => m.companyId === companyId && m.userId !== userId && allowed.has(m.userId))
+  const staff = people.filter((m) => m.role === 'employee' || m.role === 'manager').map((m) => m.userId)
+  const byUnit = s.units.filter((u) => u.companyId === companyId).map((u) => {
+    const under = subtree(s.units, u.id)
+    return { id: u.id, name: u.name, ids: people.filter((m) => m.unitId && under.has(m.unitId)).map((m) => m.userId) }
+  })
+  return [{ id: 'all', name: 'كل الموظفين', ids: staff }, ...byUnit].filter((g) => g.ids.length)
+}
+
 /* ---------- hooks ---------- */
 
 export function useMe(): User | undefined {

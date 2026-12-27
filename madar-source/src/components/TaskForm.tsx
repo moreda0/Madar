@@ -1,11 +1,14 @@
 import { useMemo, useState } from 'react'
 import { useStore, useUI } from '../lib/store'
-import { assignableUsers, isPeerWork, useMyCompanies } from '../lib/access'
-import type { Priority, Task, TaskStatus } from '../lib/types'
-import { fromLocalInput, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, toLocalInput, uid, UNIT_LABEL } from '../lib/utils'
+import { assignableUsers, isPeerWork, taskGroups, useMyCompanies } from '../lib/access'
+import type { ID, Priority, Task, TaskStatus } from '../lib/types'
+import { fromLocalInput, peopleCount, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, toLocalInput, uid, UNIT_LABEL } from '../lib/utils'
 import { Overlay } from './ui'
 import { Icon } from './Icon'
 import { waNumber } from '../lib/whatsapp'
+
+/** the choice in "المسؤول" that opens the list of people */
+const GROUP = '*'
 
 const defaultDue = () => {
   const d = new Date()
@@ -20,6 +23,7 @@ export function NewTaskModal() {
   const toast = useUI((s) => s.toast)
   const me = useStore((s) => s.currentUserId)!
   const addTask = useStore((s) => s.addTask)
+  const addTaskFor = useStore((s) => s.addTaskFor)
   const companies = useMyCompanies()
   if (!preset) return null
   const companyId = preset.companyId ?? (filter !== 'all' ? filter : companies[0]?.id)
@@ -48,7 +52,14 @@ export function NewTaskModal() {
         }}
         submitLabel="ضيف المهمة"
         onCancel={close}
-        onSubmit={(t) => {
+        allowGroup
+        onSubmit={(t, group) => {
+          if (group) {
+            addTaskFor(t, group, me)
+            toast({ title: `اتضافت المهمة لـ ${peopleCount(group.length)}`, body: t.title, tone: 'ok' })
+            close()
+            return
+          }
           const id = addTask(t, me)
           const assignee = useStore.getState().users.find((u) => u.id === t.assigneeId)
           const viaWa = t.assigneeId !== me && !!waNumber(assignee?.phone)
@@ -64,9 +75,11 @@ export function NewTaskModal() {
 
 type Draft = Omit<Task, 'id' | 'createdAt' | 'comments'>
 
-export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initial: Draft; onSubmit: (t: Draft) => void; onCancel: () => void; submitLabel: string }) {
+/** allowGroup: a new task can go to several people. Then onSubmit gets their ids, two or more */
+export function TaskEditor({ initial, onSubmit, onCancel, submitLabel, allowGroup }: { initial: Draft; allowGroup?: boolean; onSubmit: (t: Draft, group?: ID[]) => void; onCancel: () => void; submitLabel: string }) {
   const [t, setT] = useState<Draft>(initial)
   const [newSub, setNewSub] = useState('')
+  const [group, setGroup] = useState<ID[] | null>(null)
   const me = useStore((s) => s.currentUserId)!
   const users = useStore((s) => s.users)
   const units = useStore((s) => s.units)
@@ -77,6 +90,8 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
     const current = users.find((u) => u.id === t.assigneeId)
     return current && !list.includes(current) ? [...list, current] : list
   }, [users, units, memberships, me, t.companyId, t.assigneeId])
+  const groups = useMemo(() => (group ? taskGroups({ users, units, memberships }, me, t.companyId) : []), [group, users, units, memberships, me, t.companyId])
+  const peers = (group ?? []).some((id) => isPeerWork({ units, memberships }, me, { ...t, assigneeId: id }))
   const companyUnits = units.filter((u) => u.companyId === t.companyId)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => setT((x) => ({ ...x, [k]: v }))
 
@@ -86,9 +101,11 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
       style={{ gap: 14 }}
       onSubmit={(e) => {
         e.preventDefault()
-        if (!t.title.trim()) return
+        if (!t.title.trim() || group?.length === 0) return
         const extra = newSub.trim() ? [{ id: uid('s_'), title: newSub.trim(), done: false }] : []
-        onSubmit({ ...t, title: t.title.trim(), subtasks: [...t.subtasks, ...extra] })
+        const out = { ...t, title: t.title.trim(), subtasks: [...t.subtasks, ...extra] }
+        if (group && group.length > 1) onSubmit(out, group)
+        else onSubmit(group ? { ...out, assigneeId: group[0] } : out)
       }}
     >
       <div className="row">
@@ -103,17 +120,47 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
       <div className="grid grid-2" style={{ gap: 12 }}>
         <label className="field">
           <span>الشركة</span>
-          <select className="select" value={t.companyId} onChange={(e) => setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me }))}>
+          <select className="select" value={t.companyId} onChange={(e) => { setT((x) => ({ ...x, companyId: e.target.value, unitId: undefined, assigneeId: me })); setGroup((g) => g && []) }}>
             {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
         <label className="field">
           <span>المسؤول</span>
-          <select className="select" value={t.assigneeId ?? ''} onChange={(e) => set('assigneeId', e.target.value || undefined)}>
+          <select className="select" value={group ? GROUP : t.assigneeId ?? ''} onChange={(e) => {
+            if (e.target.value === GROUP) return setGroup(t.assigneeId && t.assigneeId !== me ? [t.assigneeId] : [])
+            setGroup(null)
+            set('assigneeId', e.target.value || undefined)
+          }}>
+            {allowGroup && people.length > 2 && <option value={GROUP}>مجموعة موظفين أو قسم…</option>}
             {people.map((u) => <option key={u.id} value={u.id}>{u.id === me ? `أنا (${u.name})` : u.name}</option>)}
           </select>
-          {(t.assigneeId === initial.assigneeId && t.companyId === initial.companyId ? initial.peer : isPeerWork({ units, memberships }, me, t)) && <small className="soft">هيوصله إشعار باسمك، ومش بيتحسب في درجة أدائه</small>}
+          {!group && (t.assigneeId === initial.assigneeId && t.companyId === initial.companyId ? initial.peer : isPeerWork({ units, memberships }, me, t)) && <small className="soft">هيوصله إشعار باسمك، ومش بيتحسب في درجة أدائه</small>}
         </label>
+        {group && (
+          <div className="field group-pick" role="group" aria-label="المهمة لمين">
+            <span>{group.length ? `المهمة لـ ${peopleCount(group.length)}` : 'اختار الأشخاص، أو قسم كامل'}</span>
+            <div className="row wrap" style={{ gap: 8 }}>
+              {groups.map((g) => {
+                const on = g.ids.every((id) => group.includes(id))
+                return (
+                  <button key={g.id} type="button" className={`chip ${on ? 'on' : ''}`} aria-pressed={on}
+                    onClick={() => setGroup(on ? group.filter((id) => !g.ids.includes(id)) : [...new Set([...group, ...g.ids])])}>
+                    {g.name} <span className="num">{g.ids.length}</span>
+                  </button>
+                )
+              })}
+            </div>
+            <div className="group-people">
+              {people.map((u) => (
+                <label key={u.id}>
+                  <input type="checkbox" checked={group.includes(u.id)} onChange={(e) => setGroup(e.target.checked ? [...group, u.id] : group.filter((id) => id !== u.id))} />
+                  {u.id === me ? `أنا (${u.name})` : u.name}
+                </label>
+              ))}
+            </div>
+            <small className="soft">كل واحد هتنزله نسخته من المهمة بنفس الميعاد والخطوات، ويخلّصها لوحده{peers ? '. واللي مش في فريقك هتوصله كطلب منك، ومش بتتحسب في درجة أدائه' : ''}</small>
+          </div>
+        )}
         <label className="field">
           <span>الميعاد</span>
           <input className="input" type="datetime-local" value={toLocalInput(t.dueAt)} onChange={(e) => set('dueAt', fromLocalInput(e.target.value))} />
@@ -178,7 +225,7 @@ export function TaskEditor({ initial, onSubmit, onCancel, submitLabel }: { initi
       </div>
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 4 }}>
         <button type="button" className="btn ghost" onClick={onCancel}>إلغاء</button>
-        <button type="submit" className="btn primary" disabled={!t.title.trim()}>{submitLabel}</button>
+        <button type="submit" className="btn primary" disabled={!t.title.trim() || group?.length === 0}>{group && group.length > 1 ? `${submitLabel} لـ ${peopleCount(group.length)}` : submitLabel}</button>
       </div>
     </form>
   )

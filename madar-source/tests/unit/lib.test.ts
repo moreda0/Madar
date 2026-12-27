@@ -9,7 +9,7 @@ import { isComplex, localAssistant, type AssistantData } from '../../src/lib/ass
 import { cleanPhone } from '../../src/lib/whatsapp'
 import { nagList, nagText } from '../../src/lib/nag'
 import { did } from '../../src/lib/words'
-import { assignableUsers, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
+import { assignableUsers, taskGroups, canSeeTask, isPeerWork, canWorkOn, leadsOf, teamOf, watchedBy } from '../../src/lib/access'
 import { parseBackup } from '../../src/lib/sync'
 import { SOUND_GROUPS, getPicks, setPick } from '../../src/lib/ring'
 import { ROLE_LABEL, roleLabel } from '../../src/lib/utils'
@@ -62,6 +62,14 @@ describe('who leads whom', () => {
     expect(ids('boss')).toHaveLength(5)
     const peer = (creatorId: string, assigneeId: string) => isPeerWork(s, creatorId, { companyId: 'c', creatorId, assigneeId })
     expect([peer('emp', 'other'), peer('mgr', 'other'), peer('mgr', 'emp'), peer('boss', 'emp'), peer('emp', 'emp')]).toEqual([true, true, false, false, false])
+  })
+  it('ready-made groups: all staff, then each unit with everyone under it', () => {
+    const ms: Membership[] = [...memberships, { userId: 'eye', companyId: 'c', role: 'viewer', unitId: 'u3' }]
+    const s = { units, memberships: ms, users: ms.map((m) => ({ id: m.userId, name: m.userId, initials: '' })) as User[] }
+    const groups = (who: string) => Object.fromEntries(taskGroups(s, who, 'c').map((g) => [g.id, g.ids]))
+    expect(groups('boss')).toEqual({ all: ['mgr', 'emp', 'other'], u1: ['mgr', 'emp'], u2: ['emp'], u3: ['other', 'eye'] })
+    expect(groups('emp')).toEqual({ all: ['mgr', 'other'], u1: ['mgr'], u3: ['other', 'eye'] })
+    expect(groups('eye')).toEqual({})
   })
   it('viewer sees everyone, leads nobody, and works only on their own tasks', () => {
     const ms: Membership[] = [...memberships, { userId: 'eye', companyId: 'c', role: 'viewer' }]
@@ -164,6 +172,16 @@ describe('store', () => {
     expect(at).toBeTruthy()
     s().updateTask(id, { status: 'done' }, 'mgr'); expect(t().submittedAt).toBe(at)
     s().updateTask(id, { status: 'doing' }, 'mgr'); expect(t().submittedAt).toBeUndefined()
+  })
+  it('one task for several people: a copy, an alert and a score of their own', () => {
+    const t = { companyId: 'c', title: 't', description: '', status: 'todo' as const, priority: 'low' as const, creatorId: 'mgr', dueAt: '2026-12-30T10:00:00Z', remindBefore: 30, subtasks: [{ id: 'x', title: 'step', done: false }] }
+    const ids = s().addTaskFor(t, ['emp', 'other', 'emp', 'mgr'], 'mgr')
+    const got = ids.map((id) => s().tasks.find((x) => x.id === id)!)
+    expect(got.map((x) => [x.assigneeId, !!x.peer, x.dueAt])).toEqual([['emp', false, t.dueAt], ['other', true, t.dueAt], ['mgr', false, t.dueAt]])
+    expect(new Set(got.map((x) => x.subtasks[0].id)).size).toBe(3)
+    expect(s().notifications.map((n) => [n.userId, n.taskId]).sort()).toEqual([['emp', ids[0]], ['other', ids[1]]])
+    s().updateTask(ids[0], { status: 'done' }, 'emp')
+    expect(s().tasks.filter((x) => x.status === 'done').map((x) => x.id)).toEqual([ids[0]])
   })
   it('a promotion waits for its date', () => {
     const p = { companyId: 'c', userId: 'emp', proposedBy: 'boss', toTitle: 'Lead', reason: 'x' }

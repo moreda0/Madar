@@ -159,3 +159,6 @@ export const ink = (hex: string) => {
   for (let i = 0; i < 20 && 1.05 / (lum() + 0.05) < 4.6; i++) { r *= 0.9; g *= 0.9; b *= 0.9 }
   return `rgb(${Math.round(r)},${Math.round(g)},${Math.round(b)})`
 }
+
+/** "شخصين" / "5 أشخاص" / "12 شخص" */
+export const peopleCount = (n: number) => (n === 1 ? 'شخص واحد' : n === 2 ? 'شخصين' : `${n} ${n <= 10 ? 'أشخاص' : 'شخص'}`)

@@ -145,6 +145,15 @@ select t.as('lead'), t.ok('lead assigns to team', t.push('tasks', 't7', '{"id":"
 select t.ok('counts', not t.get('tasks', 't7') ? 'peer');
 select t.ok('outside the team a lead asks like any colleague', t.push('tasks', 't8', '{"id":"t8","companyId":"c1","title":"D","creatorId":"u3","assigneeId":"u5","status":"todo"}') = 'ok' and t.get('tasks', 't8') -> 'peer' = 'true' and t.edit('tasks', 't8', '{"rating":5,"ratedBy":"u3"}') = 'forbidden');
 select t.push('tasks', 't8', t.get('tasks', 't8'), null, true) \g /dev/null
+-- one task for several people: a copy each, sent together with their alerts
+select t.ok('a group gets it in one go', (select bool_and((x ->> 'ok')::boolean) and count(*) = 5 from jsonb_array_elements(push_records((
+  select jsonb_agg(jsonb_build_object('kind', 'tasks', 'id', 'g' || u, 'data', jsonb_build_object('id', 'g' || u, 'companyId', 'c1', 'title', 'G', 'creatorId', 'u3', 'assigneeId', u, 'status', 'todo', 'subtasks', '[]'::jsonb, 'comments', '[]'::jsonb))) from unnest(array['u3', 'u4', 'u5']) u)
+  || (select jsonb_agg(jsonb_build_object('kind', 'notifications', 'id', 'ng' || u, 'data', jsonb_build_object('id', 'ng' || u, 'userId', u, 'companyId', 'c1', 'kind', 'assigned', 'title', 'G', 'body', 'G', 'taskId', 'g' || u, 'at', now(), 'read', false))) from unnest(array['u4', 'u5']) u))) x));
+select t.ok('the score rule is each person''s own', not t.get('tasks', 'gu3') ? 'peer' and not t.get('tasks', 'gu4') ? 'peer' and t.get('tasks', 'gu5') -> 'peer' = 'true');
+select t.as('peer'), t.ok('each finishes only their copy', t.edit('tasks', 'gu5', '{"status":"done"}') = 'ok' and t.get('tasks', 'gu4') is null and t.get('notifications', 'ngu5') is not null and t.get('notifications', 'ngu4') is null);
+select t.as('emp'), t.ok('the others stay open', t.get('tasks', 'gu4') ->> 'status' = 'todo' and t.get('notifications', 'ngu4') is not null and t.push('notifications', 'ngu4', t.get('notifications', 'ngu4'), null, true) = 'ok');
+select t.as('peer') , t.push('notifications', 'ngu5', t.get('notifications', 'ngu5'), null, true) \g /dev/null
+select t.as('lead'), t.push('tasks', x, t.get('tasks', x), null, true) from unnest(array['gu3', 'gu4', 'gu5']) x \g /dev/null
 select t.ok('lead rates', t.edit('tasks', 't1', '{"rating":4,"ratedBy":"u3"}') = 'ok');
 
 -- two people editing one task at once keep both edits
