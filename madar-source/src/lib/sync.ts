@@ -686,6 +686,10 @@ const REFUSED: Record<string, string> = {
   'owner-email': 'إيميل صاحب مدار مينفعش يتغير من هنا',
   'not-in-company': 'الشخص ده مش في الشركة دي',
   'bad-time': 'الوقت ده مش مظبوط، راجعه',
+  'postpone-late': 'الميعاد فات قبل ما التأجيل يوصل، فالمهمة فضلت على ميعادها',
+  'postpone-limit': 'أجّلت المهمة دي مرتين، وده الحد الأقصى',
+  'postpone-reason': 'لازم تكتب سبب التأجيل',
+  'postpone-changed': 'ميعاد المهمة اتغيّر في نفس الوقت، راجعها وجرب تاني',
 }
 
 /** Put back the server's version of what it refused, and say why */

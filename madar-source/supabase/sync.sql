@@ -341,6 +341,53 @@ begin
 end $$;
 
 /*
+ A task's deadline. Whoever may edit the task sets it freely. The person doing it can only put it off: before it passes,
+ with a reason, twice in one task and a week further at most each time. `agreedDue` keeps the deadline they were given,
+ and the delivery score goes by it until someone who may edit the task accepts the reason or sets a date themselves.
+ The history can't be rewritten. src/lib/postpone.ts shows people the same rules.
+*/
+create or replace function private.guard_due(cur jsonb, nw jsonb, p_full boolean, p_me text) returns jsonb
+language plpgsql stable as $$
+declare
+  olds jsonb := case when jsonb_typeof(cur -> 'postpones') = 'array' then cur -> 'postpones' else '[]' end;
+  news jsonb := case when jsonb_typeof(nw -> 'postpones') = 'array' then nw -> 'postpones' else '[]' end;
+  agreed text := cur ->> 'agreedDue'; mine boolean := coalesce(cur ->> 'assigneeId' = p_me, false);
+  due timestamptz := (cur ->> 'dueAt')::timestamptz; upto timestamptz; n jsonb; used int; added int := 0;
+begin
+  if cur is null then return nw - 'postpones' - 'agreedDue'; end if;
+  if coalesce(p_full, false) then
+    if nw ->> 'dueAt' is distinct from cur ->> 'dueAt' or nw ->> 'assigneeId' is distinct from cur ->> 'assigneeId' then
+      agreed := null;
+    elsif agreed is not null and not nw ? 'agreedDue' and not mine then
+      -- accepting: every reason of this person, and only ones that were seen
+      if exists (select 1 from jsonb_array_elements(olds) o where o ->> 'by' = cur ->> 'assigneeId' and not o ? 'okBy'
+        and not exists (select 1 from jsonb_array_elements(news) x where x ->> 'id' = o ->> 'id' and x ? 'okBy')) then perform private.no('postpone-changed'); end if;
+      select jsonb_agg(case when o ->> 'by' = cur ->> 'assigneeId' and not o ? 'okBy' then o || jsonb_build_object('okBy', p_me) else o end order by i) into olds
+        from jsonb_array_elements(olds) with ordinality x(o, i);
+      agreed := null;
+    end if;
+  elsif mine then
+    select count(*) into used from jsonb_array_elements(olds) o where o ->> 'by' = p_me;
+    for n in select x from jsonb_array_elements(news) x where not exists (select 1 from jsonb_array_elements(olds) o where o ->> 'id' = x ->> 'id') loop
+      if due is null or n ->> 'id' is null or (cur ->> 'status' in ('review', 'done') and nw ->> 'status' in ('review', 'done')) then perform private.no('forbidden'); end if;
+      if char_length(trim(coalesce(n ->> 'reason', ''))) not between 5 and 500 then perform private.no('postpone-reason'); end if;
+      if (n ->> 'from')::timestamptz is distinct from due then perform private.no('postpone-changed'); end if;
+      -- a few minutes for the change to get here
+      if now() > (cur ->> 'dueAt')::timestamptz + interval '5 minutes' then perform private.no('postpone-late'); end if;
+      if used + added >= 2 then perform private.no('postpone-limit'); end if;
+      upto := (n ->> 'to')::timestamptz;
+      if upto is null or upto <= due or upto > due + interval '7 days' then perform private.no('forbidden'); end if;
+      olds := olds || jsonb_build_array(jsonb_build_object('id', n ->> 'id', 'by', p_me, 'at', private.iso(now()), 'from', private.iso(due), 'to', private.iso(upto), 'reason', trim(n ->> 'reason')));
+      agreed := coalesce(agreed, cur ->> 'dueAt'); due := upto; added := added + 1;
+    end loop;
+    if added > 0 then nw := nw || jsonb_build_object('dueAt', private.iso(due));
+    elsif nw ->> 'dueAt' is distinct from cur ->> 'dueAt' then perform private.no('forbidden'); end if;
+  end if;
+  return nw - 'postpones' - 'agreedDue' || case when olds = '[]' then '{}' else jsonb_build_object('postpones', olds) end
+    || case when agreed is null then '{}' else jsonb_build_object('agreedDue', agreed) end;
+end $$;
+
+/*
  Checks one change and returns the data to store. Raises when it isn't allowed.
  cur = stored version (null when new), nw = the wanted version, del = removing it.
 */
@@ -431,15 +478,17 @@ begin
       if not owner and role is null then perform private.no('forbidden'); end if;
       if nw ->> 'creatorId' is distinct from me then perform private.no('forbidden'); end if;
       full_ := true;
+      nw := private.guard_due(null, nw, true, me);
     else
       full_ := admin or cur ->> 'creatorId' = me or (role = 'manager' and cur ->> 'assigneeId' is distinct from me and (cur ->> 'unitId' = any (private.my_units()) or (c || ':' || (cur ->> 'assigneeId')) = any (private.my_people())));
       if del then
         if not admin and cur ->> 'creatorId' is distinct from me then perform private.no('forbidden'); end if;
         return cur;
       end if;
+      nw := private.guard_due(cur, nw, full_, me);
       if not full_ then
         if role is null then perform private.no('forbidden'); end if;
-        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{status,completedAt,submittedAt,subtasks,comments}');
+        if cur ->> 'assigneeId' = me then perform private.only(cur, nw, '{dueAt,agreedDue,postpones,status,completedAt,submittedAt,subtasks,comments}');
         elsif c || ':' || me = any (private.step_people(cur)) then perform private.only(cur, nw, '{subtasks,comments}'); -- their own step
         else perform private.no('forbidden'); end if;
       end if;

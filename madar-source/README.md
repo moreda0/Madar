@@ -42,6 +42,7 @@ GPS, camera QR scanning, system notifications and install need HTTPS (or localho
 Run in this order: `supabase/sync.sql`, `push.sql`, `whatsapp.sql`, `odoo.sql`, `password.sql`, `backup.sql`. All of them can be run again. The project's address is written once, in `push.sql`. `undo-0.14.sql` puts the 0.13 rules back.
 
 - The app never writes to `records` directly. It calls `push_records` with each edit and the version it started from; the server checks the person's role (`private.guard`) and merges field by field (`private.merge3`, the twin of `src/lib/merge.ts`; both run `tests/merge-cases.json`). Refused edits are undone on the device.
+- Deadlines: whoever may edit a task sets its date. The person doing it can only put it off (`private.guard_due`, shown by `src/lib/postpone.ts`): before it passes, with a reason, twice per task and a week at most each time. The score keeps the first date (`agreedDue`) until the reason is accepted.
 - Reading is limited by the `records_read` policy: own records, the units a manager leads, or the whole company for its admin and for a viewer, who changes only their own work. `workspace_members` is not readable at all.
 - First sign-in needs the invite code shown to the admin in Org → Team. `new_invite` makes a new one and cuts off the account that used the old one.
 - A forgotten password: the owner makes a temporary one in Org → Team (`reset_password`, owner only). It signs the person out everywhere, and the app asks them for their own password when they sign in with it.

@@ -102,6 +102,18 @@ export interface Comment {
   at: string
 }
 
+/** One time the person doing a task put its deadline off */
+export interface Postpone {
+  id: ID
+  by: ID
+  at: string
+  from: string // ISO, the deadline before
+  to: string // ISO
+  reason: string
+  /** who accepted the reason */
+  okBy?: ID
+}
+
 export interface Task {
   id: ID
   companyId: ID
@@ -113,6 +125,9 @@ export interface Task {
   creatorId: ID
   unitId?: ID
   dueAt?: string // ISO
+  /** the deadline before it was put off, while the reason isn't accepted: the score goes by it (lib/postpone.ts). The server decides it */
+  agreedDue?: string
+  postpones?: Postpone[]
   remindBefore: number // minutes, 0 = none
   subtasks: Subtask[]
   comments: Comment[]

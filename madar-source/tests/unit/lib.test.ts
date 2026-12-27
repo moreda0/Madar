@@ -139,6 +139,54 @@ describe('monthly score', () => {
   })
 })
 
+describe('putting a deadline off', () => {
+  const now = new Date('2026-12-20T12:00:00Z')
+  const score = (p: Partial<Task>, key = '2026-12', at = now) => monthScore({ tasks: [task(p)], attendance: [], ratings: [] }, 'emp', 'c', key, at).parts[0].value
+  const off = { agreedDue: '2026-12-10T10:00:00Z', dueAt: '2026-12-15T10:00:00Z' }
+  it('is judged by the first date until the reason is accepted', () => {
+    const done = { status: 'done' as const, completedAt: '2026-12-14T10:00:00Z' }
+    expect(score({ ...off, ...done })).toBe(0)
+    expect(score({ ...off, agreedDue: undefined, ...done })).toBe(1)
+    expect(score({ ...off, ...done, submittedAt: '2026-12-09T10:00:00Z' })).toBe(1)
+  })
+  it('stays in the month it was due, and is late from the first date', () => {
+    const over = { agreedDue: '2026-12-19T10:00:00Z', dueAt: '2027-01-02T10:00:00Z' }
+    expect(score(over)).toBe(0)
+    expect(score(over, '2027-01', new Date('2027-01-10T10:00:00Z'))).toBe(null)
+  })
+  it('steps with no date of their own go by the first one too, and someone else\'s by the new one', () => {
+    const step = { id: 'a', title: 'a', done: true, doneAt: '2026-12-12T10:00:00Z' }
+    expect(score({ ...off, subtasks: [step] })).toBe(0)
+    expect(score({ ...off, assigneeId: 'x', subtasks: [{ ...step, assigneeId: 'emp' }] })).toBe(1)
+  })
+  it('in the app: a reason, before the date, a week at most, twice', () => {
+    const s = useStore.getState
+    const due = new Date(Date.now() + 864e5).toISOString()
+    const plus = (iso: string, d: number) => new Date(Date.parse(iso) + d * 864e5).toISOString()
+    const p = (userId: string, role: 'admin' | 'employee') => ({ userId, companyId: 'c', role })
+    const t = task({ id: 'po', dueAt: due })
+    useStore.setState({ ...emptyData(), users: [{ id: 'mgr', name: 'منار', initials: 'م' }, { id: 'emp', name: 'علي', initials: 'ع' }], memberships: [p('mgr', 'admin'), p('emp', 'employee')], tasks: [t, task({ id: 'late', dueAt: plus(due, -3) })] })
+    const get = () => s().tasks.find((x) => x.id === 'po')!
+    expect(s().postponeTask('po', plus(due, 2), '  ', 'emp')).toBe(false)
+    expect(s().postponeTask('po', plus(due, 8), 'مستني المورد', 'emp')).toBe(false)
+    expect(s().postponeTask('po', plus(due, 2), 'مستني المورد', 'mgr')).toBe(false)
+    expect(s().postponeTask('late', plus(due, 1), 'مستني المورد', 'emp')).toBe(false)
+    expect(s().postponeTask('po', plus(due, 2), 'مستني المورد', 'emp')).toBe(true)
+    expect(get()).toMatchObject({ dueAt: plus(due, 2), agreedDue: due })
+    expect(s().notifications[0]).toMatchObject({ userId: 'mgr', taskId: 'po' })
+    expect(s().notifications[0].body).toContain('مستني المورد')
+    s().acceptPostpone('po', 'emp')
+    expect(get().agreedDue).toBe(due)
+    s().acceptPostpone('po', 'mgr')
+    expect(get()).toMatchObject({ agreedDue: undefined, postpones: [{ okBy: 'mgr' }] })
+    expect(s().notifications[0].userId).toBe('emp')
+    expect(s().postponeTask('po', plus(due, 3), 'لسه مستني', 'emp')).toBe(true)
+    expect(s().postponeTask('po', plus(due, 4), 'لسه مستني', 'emp')).toBe(false)
+    s().updateTask('po', { dueAt: plus(due, 5) }, 'mgr')
+    expect(get().agreedDue).toBe(undefined)
+  })
+})
+
 describe('KPIs', () => {
   const k: Kpi = { id: 'k', companyId: 'c', parentId: null, title: 'k', unit: '', target: 10, current: 10, higherIsBetter: true, period: 'quarter', weight: 1, ownerUserId: 'emp', periodKey: '2026-Q4', history: [{ id: '2026-Q3', value: 5, target: 10 }, { id: '2025-Q4', value: 0, target: 10 }] }
   it('periods', () => { expect(kpiPeriodKey('quarter', now)).toBe('2026-Q4'); expect(kpiPeriodKey('month', now)).toBe('2026-12') })

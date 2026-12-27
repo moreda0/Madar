@@ -5,6 +5,7 @@ import { canEditTask, canSeeTask, canWorkOn, roleIn, stepOwners, teamOf, useComp
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { canChangeStep, canTickStep } from '../lib/steps'
+import { PostponeCard } from './Postpone'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { toTemplate } from '../lib/templates'
@@ -108,6 +109,8 @@ export function TaskDrawer() {
           {task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}
           {task.completedAt && <Info label="خلصت">{fmtDay(task.completedAt)} · <span className="num">{fmtTime(task.completedAt)}</span></Info>}
         </div>
+
+        <PostponeCard key={task.id} task={task} />
 
         {assignee && assignee.id !== me && (
           waNumber(assignee.phone) ? (
