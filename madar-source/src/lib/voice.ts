@@ -42,7 +42,9 @@ const latinWords = (name: string) => name.toLowerCase().split(/[^a-z]+/).filter(
 export function whoIs(who: string, said: string, people: User[]): ID | '' {
   const heard = words(said).flatMap((w) => [w, bare(w)])
   // a name nobody said is a guess
-  const name = who.replace(/(^|\s)عبد\s+ال/g, '$1عبدال').split(/[\s،,.]+/).filter((r) => { const w = norm(r); return w && !TITLES.test(w) && (heard.includes(w) || heard.includes(bare(w))) })
+  let name = who.replace(/(^|\s)عبد\s+ال/g, '$1عبدال').split(/[\s،,.]+/).filter((r) => { const w = norm(r); return w && !TITLES.test(w) && (heard.includes(w) || heard.includes(bare(w))) })
+  // the server sometimes answers with the spelling in the team list: back to the words that were said
+  if (/[a-z]/i.test(who)) name = [...new Set(said.replace(/(^|\s)عبد\s+ال/g, '$1عبدال').split(/[\s،,.]+/).map(bare))].filter((r) => { const re = latin(r); return latinWords(who).some((x) => re?.test(x)) })
   if (!name.length) return ''
   const fits = (part: string, full: string) => { const re = latin(part); return words(full).includes(norm(part)) || latinWords(full).some((x) => re?.test(x)) }
   for (const parts of [name, [bare(name[0]), ...name.slice(1)]]) {

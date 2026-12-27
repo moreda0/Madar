@@ -591,6 +591,10 @@ describe('tasks said out loud', () => {
     expect(is('محمد رضا')).toBe('محمد رضا')
     expect(is('منة الجنتيري')).toBe('Menna Elgantiry')
     expect(is('منة البرعي')).toBe('Menna Alboraey')
+    // the server answered with the team's spelling: what was said still decides
+    expect(whoIs('Ibrahim Samy', 'ومهم أوي إبراهيم يراجع الفاتورة', en)).toBe('Ibrahim Samy')
+    expect(whoIs('Menna Elgantiry', 'ومنة تبعت العرض', en)).toBe('')
+    expect(whoIs('Hoda Nabil', 'حد يبعت العرض', en)).toBe('')
     // two people, or a different name that only looks close
     expect(['محمد', 'منة', 'علي', 'محمود', 'أيمن', 'نور'].map(is)).toEqual(['', '', '', '', '', ''])
     expect(is('الغباشي')).toBe('Mostafa Elghobashy')
