@@ -123,7 +123,11 @@ export function useReminderEngine() {
     fresh.forEach((n) => seen.current!.add(n.id))
     const unread = fresh.filter((n) => !n.read)
     // one ring per batch, the most urgent kind wins
-    if (unread.length) playRing(unread.some((n) => n.kind === 'overdue') ? 'overdue' : unread.some((n) => n.kind === 'assigned') ? 'assigned' : ringFor(unread[0].kind))
+    if (unread.length) {
+      const ring = unread.some((n) => n.kind === 'overdue') ? 'overdue' : unread.some((n) => n.kind === 'assigned') ? 'assigned' : ringFor(unread[0].kind)
+      // in the desktop program the character makes his own noise for a new task
+      if (!(ring === 'assigned' && window.madarDesktop)) playRing(ring)
+    }
     runOnDesktop(unread, useStore.getState().tasks)
     if (unread.length > 2) {
       // a burst (e.g. first open after a while): one summary instead of a wall of popups
