@@ -5,22 +5,22 @@
 const { sin, cos, min, max, PI, random } = Math, TAU = PI * 2, FW = 1120, FH = 640
 const clamp = (v) => min(1, max(0, v)), seg = (t, a, b) => clamp((t - a) / (b - a)), smooth = (k) => k * k * (3 - 2 * k)
 // film time: below IN it drives across the desktop | IN-4.5 skids, knocks, breaks the glass, puts up the sign | 4.5-7.5 repeats | 7.5-9 leaves
-const KNOCKS = [1.48, 1.86, 2.72], IN = 4 / 24, STAY = 4.5, OUT = 7.5, LIT = 4.12, SPEED = 926, FONT = "'Aref Ruqaa','Readex Pro','Segoe UI',Tahoma,sans-serif"
-const SIGN = { x: 324, y: 247, w: 352, h: 176, a: .029 }, RIDE = { w: 800, y: 115, h: 525, cols: 3 }
+const KNOCKS = [1.48, 1.86, 2.72], IN = 4 / 24, STAY = 4.5, OUT = 7.5, LIT = 4.12, SPEED = 926, FONT = "Alexandria,'Readex Pro','Segoe UI',Tahoma,sans-serif"
+const SIGN = { x: 324, y: 247, w: 348, h: 172, a: 0 }, RIDE = { w: 800, y: 115, h: 525, cols: 3 }
 let track // where the back wheels are on every frame, written by the renderer
 
 /* the words on the sign, as big as they can be */
 function words(task) {
   const c = Object.assign(document.createElement('canvas'), { width: SIGN.w * 2, height: SIGN.h * 2 }), g = c.getContext('2d'); g.scale(2, 2); g.direction = 'rtl'; g.textAlign = 'center'; g.textBaseline = 'middle'
   const meta = [task.by && 'من ' + task.by, task.due].filter(Boolean).join(' · ')
-  let size = 45, lines; const small = () => max(19, size * .52), tall = () => lines.length * size * 1.22 + small() * 1.35 * (meta ? 2 : 1)
+  let size = 38, lines; const small = () => max(17, size * .5), tall = () => lines.length * size * 1.36 + small() * 1.75 * (meta ? 2 : 1)
   const wrap = () => { g.font = `700 ${size}px ${FONT}`; lines = ['']; for (const w of String(task.title).split(/\s+/)) { const next = (lines.at(-1) + ' ' + w).trim(); if (g.measureText(next).width > SIGN.w && lines.at(-1)) lines.push(w); else lines[lines.length - 1] = next } }
   const fits = () => tall() <= SIGN.h && lines.every((l) => g.measureText(l).width <= SIGN.w)
-  wrap(); while (size > 22 && !fits()) { size -= 1; wrap() }
+  wrap(); while (size > 20 && !fits()) { size -= 1; wrap() }
   if (!fits()) { lines = lines.slice(0, 3); lines[2] += '…' }
-  const h = small() * 1.35; let y = (SIGN.h - tall()) / 2
-  const put = (text, px, step, weight, color) => { g.font = `${weight} ${px}px ${FONT}`; g.fillStyle = color; g.fillText(text, SIGN.w / 2, y + step / 2, SIGN.w); y += step }
-  put(task.head || 'مهمة جديدة ليك!', small(), h, 700, '#c22a78'); for (const l of lines) put(l, size, size * 1.22, 700, '#4b1c68'); if (meta) put(meta, small() * .92, h, 700, '#6b3a86')
+  const h = small() * 1.75; let y = (SIGN.h - tall()) / 2 + 4
+  const put = (text, px, step, weight, color) => { g.font = `${weight} ${px}px ${FONT}`; g.fillStyle = color; g.shadowColor = color === '#ffffff' ? 'rgba(190,120,255,.75)' : color + '88'; g.shadowBlur = 14; g.fillText(text, SIGN.w / 2, y + step / 2, SIGN.w); y += step }
+  put(task.head || 'مهمة جديدة ليك!', small(), h, 700, '#ff7ac0'); for (const l of lines) put(l, size, size * 1.36, 700, '#ffffff'); if (meta) put(meta, small() * .9, h, 500, '#c9bcff')
   return c
 }
 
@@ -28,7 +28,7 @@ function words(task) {
 function smoke(c, t, rear) {
   for (let i = Math.ceil((t - .7) / .028); i * .028 <= t; i++) { const e = i * .028 + .02 * sin(i * 7), a = (t - e) / .7, skid = e > .4 && e < .95 ? 1 : 0, burn = e > 8.2 && e < 8.75 ? 1 : 0, drive = e < .4 ? .5 : 0, v = skid + burn + drive; if (!v || a < 0 || a > 1) continue
     const [x, y] = rear(e), n = sin(i * 12.9) * .5 + .5, q = (20 + 74 * a ** .6) * (.6 + .5 * n) * (v < 1 ? .7 : 1.1), px = x + (skid ? 60 : -50) * a + (n - .5) * 84, py = y + 4 - a * (26 + 34 * n), g = c.createRadialGradient(px, py, 0, px, py, q); g.addColorStop(0, `rgba(206,198,216,${.85 * v ** .5 * (1 - a) ** 1.3})`); g.addColorStop(.55, `rgba(196,188,208,${.55 * v ** .5 * (1 - a) ** 1.3})`); g.addColorStop(1, 'rgba(196,188,208,0)'); c.fillStyle = g; c.fillRect(px - q, py - q, q * 2, q * 2) }
-  const fast = t < .42 ? 1 - seg(t, .3, .42) : seg(t, 8.35, 8.5) * (1 - seg(t, 8.8, 9)); if (fast) for (let i = 0; i < 7; i++) { const [x] = rear(t), y = 235 + i * 52 + 8 * sin(i * 9), l = 90 + 150 * (sin(i * 5 + (t * 24 | 0) * 2.4) * .5 + .5), x1 = x - 80 - 40 * (sin(i * 3.1) * .5 + .5), g = c.createLinearGradient(x1 - l, 0, x1, 0); g.addColorStop(0, 'rgba(255,196,40,0)'); g.addColorStop(1, `rgba(${i % 3 ? '255,196,40' : '240,64,143'},${.75 * fast})`); c.fillStyle = g; c.beginPath(); c.roundRect(x1 - l, y, l, 5, 3); c.fill() }
+  const fast = t < .42 ? 1 - seg(t, .3, .42) : seg(t, 8.35, 8.5) * (1 - seg(t, 8.8, 9)); if (fast) for (let i = 0; i < 7; i++) { const [x] = rear(t), y = 235 + i * 52 + 8 * sin(i * 9), l = 90 + 150 * (sin(i * 5 + (t * 24 | 0) * 2.4) * .5 + .5), x1 = x - 80 - 40 * (sin(i * 3.1) * .5 + .5), g = c.createLinearGradient(x1 - l, 0, x1, 0); g.addColorStop(0, 'rgba(155,75,255,0)'); g.addColorStop(1, `rgba(${i % 3 ? '155,75,255' : '255,61,144'},${.75 * fast})`); c.fillStyle = g; c.beginPath(); c.roundRect(x1 - l, y, l, 5, 3); c.fill() }
 }
 
 /* the glass breaking, drawn once for the size of the screen: hair-thin cracks, splinters that each catch the light
@@ -110,7 +110,7 @@ window.runFilm = (stage, task, opts = {}) => {
   const clip = (n) => Object.assign(document.createElement('video'), { src: `${base}film/${n}.webm`, muted: true, playsInline: true, preload: 'auto', loop: n === 'stay' })
   const v = { in: clip('in'), stay: clip('stay'), out: clip('out') }, ride = Object.assign(new Image(), { src: base + 'film/ride.webp' })
   let part = 'ride', broken, text, dead = false, since = 0, from = 0, leaving = false, said = -1, late = 0, now = -9, k = 1, W = 0, H = 0
-  const fonts = new FontFace('Aref Ruqaa', `url(${base}fonts/aref-ruqaa-arabic-700-normal.woff2)`, { weight: '700' }).load().then((f) => document.fonts.add(f)).catch(() => {})
+  const fonts = Promise.all([['arabic', 'U+0600-06FF,U+0750-077F,U+FB50-FDFF,U+FE70-FEFC,U+200C-200F'], ['latin', 'U+0000-00FF,U+2000-200B,U+2010-206F']].flatMap(([set, unicodeRange]) => ['500', '700'].map((weight) => new FontFace('Alexandria', `url(${base}fonts/alexandria-${set}-${weight}-normal.woff2)`, { weight, unicodeRange }).load().then((f) => document.fonts.add(f)).catch(() => {}))))
   const steps = [[.4, 'skid'], [1.12, 'rev'], [KNOCKS[0], 'knock1'], [KNOCKS[1], 'knock2'], [2.12, 'bigrev'], [KNOCKS[2], 'smash'], [3.3, 'sign'], [LIT, 'lit'], [STAY, 'idle'], [6.3, 'happy']]
   const remove = () => { if (dead) return; dead = true; cv.remove(); for (const q of Object.values(v)) { q.pause(); q.removeAttribute('src'); q.load() } opts.onEnd?.() }
   const go = (p) => { part = p; since = performance.now(); if (v[p].currentTime) v[p].currentTime = 0; v[p].play().catch(() => {}); if (p === 'out' && ac) fx(ac, 'leave') }
@@ -126,7 +126,7 @@ window.runFilm = (stage, task, opts = {}) => {
     const gone = seg(t, OUT + .75, OUT + 1.45), reach = max(t >= KNOCKS[0] ? 95 * seg(t, KNOCKS[0], KNOCKS[0] + .05) : 0, t >= KNOCKS[1] ? 95 + 175 * seg(t, KNOCKS[1], KNOCKS[1] + .06) : 0, t >= KNOCKS[2] ? 270 + 3400 * seg(t, KNOCKS[2], KNOCKS[2] + .16) : 0)
     if (broken) display(c, broken, t - KNOCKS[2], 1 - gone)
     const on = t < LIT ? 0 : t < LIT + .24 ? [1, 0, .5, 0, 1, .4][(t - LIT) * 25 | 0] : 1 - seg(t, OUT, OUT + .06) // the sign flickers, then stays lit
-    if (on) { const g = c.createRadialGradient(0, 0, 90, 0, 0, 330); g.addColorStop(0, `rgba(255,205,90,${on * (.62 + .1 * sin(t * TAU * 2))})`); g.addColorStop(1, 'rgba(255,190,70,0)'); c.save(); c.translate(SIGN.x, SIGN.y); c.scale(1, .68); c.fillStyle = g; c.fillRect(-340, -340, 680, 680); c.restore() }
+    if (on) { const g = c.createRadialGradient(0, 0, 90, 0, 0, 330); g.addColorStop(0, `rgba(196,84,255,${on * (.5 + .1 * sin(t * TAU * 2))})`); g.addColorStop(1, 'rgba(120,80,255,0)'); c.save(); c.translate(SIGN.x, SIGN.y); c.scale(1, .68); c.fillStyle = g; c.fillRect(-340, -340, 680, 680); c.restore() }
     if (track) smoke(c, t, rear)
     if (part === 'ride') { if (ride.complete && ride.naturalWidth) { const i = ((Math.floor(t * 24) % 12) + 12) % 12, w = ride.naturalWidth / RIDE.cols, h = ride.naturalHeight / (12 / RIDE.cols); c.drawImage(ride, i % RIDE.cols * w, (i / RIDE.cols | 0) * h, w, h, (t - IN) * SPEED, RIDE.y, RIDE.w, RIDE.h) } }
     else if (v[part].readyState >= 2) c.drawImage(v[part], late * SPEED * (1 - smooth(seg(t, IN, .75))), 0, FW, FH)
