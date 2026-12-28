@@ -5,7 +5,7 @@ const fs = require('fs'), path = require('path')
 
 const SITE = (!app.isPackaged && process.env.MADAR_URL) || 'https://moreda0.github.io/Madar/'
 const ICON = path.join(__dirname, 'icon.png')
-const SHOW_MS = 12000, STRIP = 704, QUIET_MS = 60 * 60e3
+const SHOW_MS = 12000, QUIET_MS = 60 * 60e3
 
 if (!app.requestSingleInstanceLock()) app.quit()
 app.setAppUserModelId('app.madar.desktop')
@@ -77,9 +77,9 @@ function next() {
   if (overlay || quiet() || !waiting.length) return
   const t = waiting.length > 2 ? { head: 'مهام جديدة ليك!', title: `عندك ${waiting.length} مهام جديدة` } : waiting[0]
   waiting.splice(0, waiting.length > 2 ? waiting.length : 1)
-  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea, h = Math.min(STRIP, area.height)
+  const area = screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea // all of it: the glass cracks from edge to edge
   const o = overlay = new BrowserWindow({
-    x: area.x, y: area.y + area.height - h, width: area.width, height: h, show: false,
+    ...area, show: false,
     transparent: true, frame: false, hasShadow: false, resizable: false, movable: false, skipTaskbar: true,
     focusable: false, // never takes the keyboard from what the person is typing in
     webPreferences: { preload: path.join(__dirname, 'overlay-preload.js'), contextIsolation: true, sandbox: true, backgroundThrottling: false },

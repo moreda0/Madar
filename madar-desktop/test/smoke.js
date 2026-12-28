@@ -37,7 +37,7 @@ app.whenReady().then(async () => {
     const before = await front()
     console.log('in front:', before)
     await site.webContents.executeJavaScript(`madarDesktop.task({ id: 't1', head: 'منار كلّفك بمهمة جديدة', title: 'مراجعة عرض السعر للعميل', due: 'الميعاد الأحد 4:00 م' })`)
-    await sleep(2300); await shot('knocking.png'); await sleep(6000)
+    await sleep(1300); await shot('driving.png'); await sleep(2500); await shot('smash.png'); await sleep(3700)
     const o = layer()
     check('task is on screen', !!o && o.isVisible() && o.isAlwaysOnTop())
     await shot('running.png')
@@ -50,7 +50,7 @@ app.whenReady().then(async () => {
     check('a click on it opens the task', site.isVisible() && site.webContents.getURL().includes('#/tasks?t=t1'), site.webContents.getURL())
     check('and stops the sound', (await site.webContents.executeJavaScript('ev.join()')) === 'hush')
     await sleep(2500)
-    check('then it flies off', !layer())
+    check('then it drives off', !layer())
   } catch (e) { failed++; console.log('FAIL', e) }
   pad?.kill(); server.close()
   app.exit(failed ? 1 : 0)
