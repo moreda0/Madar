@@ -1,66 +1,95 @@
 """The 3D Egyptian tuk-tuk with a face, who brings the task. usage: python tuktuk.py OUTDIR [--w 1120] [--s 28] t1 t2 ...
 Times 0-9 are the film (tukmotion.py), 20-20.5 the drive-in-place loop that the page slides across the desktop."""
 from kit import *
-BLACK = mat('blackp', '#1a1424', .16, coat=1); YEL = mat('yel', '#ffc21f', .3, coat=.7); PINKB = mat('pinkb', '#f0408f', .25, coat=.9); VIOB = mat('viob', '#7b3aa6', .25, coat=.9); CHROME = mat('chrome', '#f2f0f6', .1, metal=1); RUB = mat('rubber', '#19161d', .75); LAMPW = mat('lampw', '#fff6d8', .08, coat=1, emit='#ffe9a8', power=.9); BA = mat('ba', '#fff1c0', .1, coat=1, emit='#ffd76a', power=1); BB = mat('bb', '#ffc93a', .1, coat=1, emit='#ffa51f', power=1); RA = mat('ra', '#ff4f6a', .2, coat=1, emit='#ff2f52', power=.4); RB = mat('rb', '#38d6cc', .2, coat=1, emit='#17c9bd', power=.4); GLASS = mat('glassw', '#fbfdff', .06, coat=1); IRIS = mat('iris', '#7b3aa6', .1, coat=1); PUP = mat('pup', '#12081c', .05, coat=1); SPARK = mat('spark', '#ffffff', .1, emit='#ffffff', power=1.6); CANVAS = mat('canvas', '#ffbe1a', .75, sheen=.4, bump=(40, .15)); TEAL = mat('teal', '#1fb6ae', .3, coat=.6); RED = mat('red', '#e23b4e', .3, coat=.6); WOOD = mat('sign', '#fff7e6', .5); TONGUE = mat('mouth', '#6a1636', .4); TEETH = mat('teeth', '#ffffff', .2, coat=.8)
+def paint(name, stops, d, o=0, rough=.22, coat=1, emit=0): # one colour blend running through the whole car (or sign)
+    m = mat(name, stops[0][1], rough, coat); n, l = m.node_tree.nodes, m.node_tree.links; b = next(x for x in n if x.type == 'BSDF_PRINCIPLED'); t = n.new('ShaderNodeTexCoord'); t.object = d[3]; q = n.new('ShaderNodeVectorMath'); q.operation = 'DOT_PRODUCT'; q.inputs[1].default_value = d[:3]; a = n.new('ShaderNodeMath'); a.inputs[1].default_value = o; r = n.new('ShaderNodeValToRGB'); e = r.color_ramp.elements
+    while len(e) < len(stops): e.new(.5)
+    for x, (p, c) in zip(e, stops): x.position = p; x.color = hexc(c)
+    r.color_ramp.interpolation = 'EASE'; l.new(t.outputs['Object'], q.inputs[0]); l.new(q.outputs['Value'], a.inputs[0]); l.new(a.outputs[0], r.inputs[0]); l.new(r.outputs[0], b.inputs['Base Color'])
+    if emit: l.new(r.outputs[0], b.inputs['Emission Color']); b.inputs['Emission Strength'].default_value = emit
+    return m
 car = empty('car') # faces -y
+sign = empty('sign')
+BODY = paint('body', [(0, '#ff6f61'), (.27, '#ff3590'), (.62, '#9b35f0'), (1, '#4a2be0')], (0, .27, .1, car), .36)
+INK = mat('ink', '#0d0a18', .12, coat=1); SOFT = mat('softblack', '#1b1628', .5); RUB = mat('rubber', '#15131b', .7); PEARL = mat('pearl', '#f6f3ff', .22, coat=.8); SEATM = mat('seat', '#ffe9dd', .55, sheen=.3); VISOR = mat('visor', '#0a0716', .22, coat=.25); SCL = mat('scl', '#ffffff', .15, coat=1, emit='#ffffff', power=.35); IRIS = paint('iris', [(0, '#ff3d8b'), (.5, '#8a35f0'), (1, '#4a2be0')], (0, 0, .9, car), -.35, .1); PUP = mat('pup', '#0b0618', .05, coat=1); SPARK = mat('spark', '#ffffff', .1, emit='#ffffff', power=1.6)
+LED = mat('led', '#ffffff', .2, emit='#fff4ff', power=2.2); LEDP = mat('ledp', '#ff5fae', .2, emit='#ff3d9a', power=1.8); TAIL = mat('tail', '#ff3355', .2, emit='#ff1f48', power=1.5)
+STOPS = [hexc(c)[:3] for c in ('#ff9d2e', '#ff4f6e', '#ff2fa0', '#b23cff', '#5b57ff', '#b23cff', '#ff2fa0', '#ff4f6e')]
+SEG = [mat(f'seg{i}', '#050308', .2, emit='#ffffff', power=1) for i in range(24)]
+for i, m in enumerate(SEG): next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Color'].default_value = (*[lerp(a, b, i % 3 / 3) for a, b in zip(STOPS[i // 3], STOPS[(i // 3 + 1) % 8])], 1)
 def tube(name, m, pts, r, p=car): pts = [V(q) for q in pts]; t = Tube(name, m, len(pts)); t.set(pts, [r] * len(pts) if not hasattr(r, '__len__') else r); t.o.parent = p; return t
-def arc(a, b, h, n=24, y=0): return [(lerp(a[0], b[0], i / (n - 1)), lerp(a[1], b[1], i / (n - 1)) + y * sin(i / (n - 1) * pi), lerp(a[2], b[2], i / (n - 1)) + h * sin(i / (n - 1) * pi)) for i in range(n)]
+def ends(n, r, k=4): return [r * max(.05, 1 - max(0, 1 - min(i, n - 1 - i) / k) ** 2) ** .5 for i in range(n)] # round ends
+def solid(name, m, pts, half, bev, p, warp=None, k=10): # a smooth outline (y, z), rounded into a solid of the given half width
+    n = len(pts); out = []
+    for i in range(n):
+        a, b, c, d = (V((*pts[(i + j) % n], 0)) for j in (-1, 0, 1, 2)); out += [.5 * (2 * b + (c - a) * u + (2 * a - 5 * b + 4 * c - d) * u * u + (3 * b - a - 3 * c + d) * u ** 3) for u in [j / k for j in range(k)]]
+    cu = bpy.data.curves.new(name, 'CURVE'); cu.dimensions = '2D'; cu.fill_mode = 'BOTH'; cu.extrude = half - bev; cu.bevel_depth = bev; cu.bevel_resolution = 8; cu.offset = -bev; sp = cu.splines.new('POLY'); sp.points.add(len(out) - 1); sp.use_cyclic_u = True
+    for q, v in zip(sp.points, out): q.co = (v.x, v.y, 0, 1)
+    o = bpy.data.objects.new(name, cu); C.objects.link(o); me = bpy.data.meshes.new_from_object(o.evaluated_get(bpy.context.evaluated_depsgraph_get())); bpy.data.objects.remove(o)
+    for v in me.vertices: y, z, x = v.co; v.co = warp(x, y, z) if warp else (x, y, z)
+    me.materials.clear(); r = ob(name, me, m, p); smooth(r); md = r.modifiers.new('n', 'WEIGHTED_NORMAL'); md.keep_sharp = False; return r
+def rrect(w, h, r, n=10): # a rounded rectangle, from the middle of its top edge, as points on (x, z)
+    out = [(0, h / 2)]
+    for cx, cz, a0 in ((w / 2 - r, h / 2 - r, pi / 2), (w / 2 - r, r - h / 2, 0), (r - w / 2, r - h / 2, -pi / 2), (r - w / 2, h / 2 - r, -pi)): out += [(cx + r * cos(a0 - i / n * pi / 2), cz + r * sin(a0 - i / n * pi / 2)) for i in range(n + 1)]
+    return out
+def plate(name, m, w, h, r, y0, y1, p, bow=0, bev=.03): # a rounded plate facing the viewer; bow curves it round the front
+    pts = rrect(w, h, r); L = [(y1, 1 - bev * 4 / h)] + [(lerp(y1, y0, 1), 1)] + [(y0 - bev * (1 - cos(a)) * 0 - bev * sin(a), 1 - bev * 2 / h * (1 - cos(a))) for a in [i / 5 * pi / 2 for i in range(1, 6)]] + [(y0 - bev, q) for q in (.85, .7, .55, .4, .25, .1, .001)]; n = len(pts); vs = [(x * q, y + bow * (x * q / (w / 2)) ** 2, z * q) for y, q in L for x, z in pts]
+    me = bpy.data.meshes.new(name); me.from_pydata(vs, [], [(j * n + i, j * n + (i + 1) % n, (j + 1) * n + (i + 1) % n, (j + 1) * n + i) for j in range(len(L) - 1) for i in range(n)]); o = ob(name, me, m, p); smooth(o); return o
 wheels = []
-def wheel(p, loc, r, side):
-    w = empty('wheel', p); w.location = loc; wheels.append(w); ring('tyre', RUB, (0, 0, 0), r, .17, w, (0, pi / 2, 0))
+def wheel(p, loc, r, side): # an aero disc with a ring of light
+    w = empty('wheel', p); w.location = loc; wheels.append(w); ring('tyre', RUB, (0, 0, 0), r - .02, .17, w, (0, pi / 2, 0), (1, 1, 1.15))
     for s in ((side,) if side else (-1, 1)):
-        ball('hub', CHROME, (s * .07, 0, 0), (.09, .25, .25), w, 32); ball('cap', PINKB, (s * .15, 0, 0), (.05, .09, .09), w, 24)
-        for i in range(5): a = i / 5 * 2 * pi; ball('bolt', YEL, (s * .13, .17 * cos(a), .17 * sin(a)), (.035, .05, .05), w, 16)
-# body: rounded front, two tones
-block('floor', BLACK, (0, .75, -.72), (2.35, 2.9, .5), .2, car); block('front', BLACK, (0, -.62, -.28), (1.9, .62, 1.3), .28, car); block('nose', YEL, (0, -.82, -.32), (1.42, .5, 1.02), .24, car); ball('hood', YEL, (0, -.86, .06), (.78, .42, .42), car); block('back', YEL, (0, 1.5, 0), (2.3, 1.2, 1.2), .25, car); block('seat', PINKB, (0, .95, .05), (1.9, .5, .6), .16, car)
+        ball('disc', PEARL, (s * .08, 0, 0), (.1, r - .1, r - .1), w, 48); ring('glow', LEDP, (s * .15, 0, 0), r - .13, .022, w, (0, pi / 2, 0)); ball('cap', INK, (s * .17, 0, 0), (.04, .075, .075), w, 24)
+        for i in range(5): a = i / 5 * 2 * pi; o = ball('blade', INK, (s * .165, (r * .42) * cos(a), (r * .42) * sin(a)), (.025, r * .2, .045), w, 24); o.rotation_euler.x = a + .5
+# the body: one smooth shell with a low open middle
+taper = lambda x, y, z: (x * (1 - .3 * max(0, min(1, (-y - .1) / 1.15)) ** 1.5), y + .1 * (abs(x) / .9) ** 2.4 * (y < -.4) * 1.6 * min(1, (-y - .4) / .6), z)
+solid('shell', BODY, [(-1.22, -.35), (-1.12, .06), (-.86, .3), (-.58, .3), (-.42, .02), (-.3, -.3), (.1, -.42), (.6, -.4), (.86, -.2), (.98, .2), (1.16, .5), (1.6, .56), (2.06, .5), (2.24, .1), (2.24, -.42), (2.06, -.8), (1.2, -.9), (0, -.92), (-.8, -.86), (-1.14, -.7)], 1.12, .24, car, taper)
+solid('base', INK, [(-1.02, -.74), (-.9, -.98), (0, -1.06), (1.2, -1.06), (2.1, -.98), (2.2, -.76), (1.2, -.7), (0, -.72)], 1.02, .1, car, taper)
+block('seat', SEATM, (0, .78, -.12), (1.8, .62, .3), .13, car); block('seatb', SEATM, (0, 1.05, .3), (1.8, .26, .72), .12, car, (-.14, 0, 0)); block('cushion', SOFT, (0, .2, -.4), (1.7, 1.1, .06), .03, car)
 for s in (-1, 1):
-    block('fender', YEL, (s * 1.12, 1.3, -.62), (.4, 1.3, .62), .18, car); wheel(car, (s * 1.12, 1.3, -1.05), .4, s)
-    tube('pillar', BLACK, [(s * .98, -.62, .25), (s * 1.0, -.52, .9), (s * .98, -.4, 1.62)], .07); tube('pillarb', BLACK, [(s * 1.05, 1.9, .2), (s * 1.05, 1.9, 1.62)], .07)
-    # headlights are cheeks; the windscreen carries the eyes
-    ring('lampr', CHROME, (s * .73, -1.02, -.28), .24, .055, car, (pi / 2, 0, s * .12)); ball('lamp', LAMPW, (s * .73, -1.02, -.28), (.225, .1, .225), car); ball('ind', RED, (s * .98, -.86, .06), (.09, .07, .07), car)
-    tube('arm', CHROME, [(s * .98, -.6, .75), (s * 1.3, -.72, .85), (s * 1.42, -.74, .98)], .03); ball('mirror', PINKB, (s * 1.46, -.76, 1.12), (.2, .07, .15), car); ball('mirrorg', CHROME, (s * 1.46, -.82, 1.12), (.16, .03, .115), car)
-block('glass', GLASS, (0, -.56, .95), (1.86, .06, 1.16), .02, car, (-.1, 0, 0)); tube('wframe', BLACK, [(-.95, -.68, .38), (.95, -.68, .38)], .06); tube('wframet', BLACK, [(-.97, -.5, 1.55), (.97, -.5, 1.55)], .06)
+    solid('arch', BODY, [(.56, -.78), (.72, -.36), (1.06, -.16), (1.6, -.16), (1.92, -.36), (2.06, -.78), (1.3, -.7)], .24, .1, car, lambda x, y, z, s=s: (x + s * 1.1, y, z)); wheel(car, (s * 1.13, 1.3, -1.05), .42, s)
+    tube('sill', LEDP, [(s * 1.115, y, -.66 - .03 * sin((y + .5) * 1.4)) for y in [lerp(-.42, .5, i / 15) for i in range(16)]], .026)
+    # the hoop: windscreen post, roof edge and back post in one line
+    hoop = [(s * .94, -.66, .3), (s * .97, -.6, .8), (s * .99, -.5, 1.3), (s * 1.0, -.36, 1.62), (s * 1.02, -.1, 1.78), (s * 1.03, .4, 1.84), (s * 1.03, 1.1, 1.82), (s * 1.03, 1.6, 1.74), (s * 1.02, 1.92, 1.52), (s * 1.01, 2.06, 1.1), (s * .99, 2.1, .4)]
+    P = [V(q) for q in hoop]; path = [.5 * (2 * P[i] + (P[i + 1] - P[max(0, i - 1)]) * u + (2 * P[max(0, i - 1)] - 5 * P[i] + 4 * P[i + 1] - P[min(10, i + 2)]) * u * u + (3 * P[i] - P[max(0, i - 1)] - 3 * P[i + 1] + P[min(10, i + 2)]) * u ** 3) for i in range(10) for u in (0, .2, .4, .6, .8)] + [P[-1]]; tube('hoop', PEARL, path, .085)
+    # light rings for cheeks, small camera mirrors, tail light
+    pill = [(s * lerp(.4, .8, u), lerp(-1.21, -1.03, u ** 1.7), lerp(-.03, .05, u)) for u in [i / 23 for i in range(24)]]; tube('lampb', INK, pill, ends(24, .115, 6)); tube('lamp', LED, [(x * .985, y - .085, z) for x, y, z in pill][3:-3], ends(18, .045, 3))
+    tube('tail', TAIL, [(s * .98, 2.26, .3), (s * .98, 2.29, -.2)], .045)
+    tube('arm', INK, [(s * .97, -.6, .86), (s * 1.12, -.66, .9), (s * 1.24, -.7, .97)], .035); ball('mirror', BODY, (s * 1.36, -.72, 1.03), (.17, .1, .12), car); ball('mirrorl', LEDP, (s * 1.5, -.75, 1.03), (.035, .06, .05), car, 24)
+# the face is a curved screen
+face_ = empty('screen', car); face_.location = (0, -.7, .94); face_.rotation_euler = (-.1, 0, 0); plate('visor', VISOR, 1.98, 1.24, .42, 0, .1, face_, .16)
+FY = -.77
 eyes = {}; lids = {}
-for s in (-1, 1): # big cartoon eyes on the windscreen
-    e = eyes[s] = empty('eye', car); e.location = (s * .43, -.63, .93); g = empty('gaze', e); e['g'] = 0; ball('iris', IRIS, (0, -.03, 0), (.29, .05, .31), g); ball('pup', PUP, (0, -.075, 0), (.18, .03, .2), g); ball('hi', SPARK, (-.08, -.11, .13), (.075, .02, .08), g, 24); ball('hi2', SPARK, (.09, -.11, -.11), (.035, .02, .035), g, 24)
-    lids[s] = tube('lid', BLACK, [(0, 0, i * .01) for i in range(24)], .05); eyes[s, 'g'] = g
-smiles = {s: tube('smile', BLACK, [(s * .43 + .27 * cos(a), -.68, .8 + .3 * sin(a)) for a in [pi * (.06 + .88 * i / 23) for i in range(24)]], [.03 + .045 * sin(pi * i / 23) for i in range(24)]) for s in (-1, 1)}
+for s in (-1, 1): # big eyes that light up
+    e = eyes[s] = empty('eye', car); e.location = (s * .42, FY + .03, .9); e.rotation_euler = (0, 0, s * .12); g = empty('gaze', e); ball('white', SCL, (0, 0, 0), (.3, .05, .345), e); ball('iris', IRIS, (0, -.04, 0), (.205, .03, .24), g); ball('pup', PUP, (0, -.062, 0), (.125, .022, .15), g); ball('hi', SPARK, (-.065, -.085, .1), (.062, .015, .068), g, 24); ball('hi2', SPARK, (.075, -.083, -.1), (.03, .012, .03), g, 24)
+    lids[s] = tube('lid', LED, [(0, 0, i * .01) for i in range(24)], .05); eyes[s, 'g'] = g
+smiles = {s: tube('smile', LED, [(s * .42 + .25 * cos(a), FY - .03 + .03 * abs(cos(a)), .78 + .27 * sin(a)) for a in [pi * (.04 + .92 * i / 23) for i in range(24)]], ends(24, .044, 3)) for s in (-1, 1)}
 def face(look=(0, 0), shut=0, angry=0, wide=0, happy=0): # brows and eyes
     laugh = happy > .55; shut = max(shut, min(1, happy * 1.7))
     for s in (-1, 1):
-        smiles[s].o.hide_render = not laugh; k = max(.07, (1 - shut) * (1 - .3 * angry) + .1 * wide); eyes[s].scale = (1 + .06 * wide + .05 * happy, 1, k); eyes[s].location.z = .93 - .07 * angry + .04 * happy; eyes[s].scale = (.001,) * 3 if laugh else eyes[s].scale; eyes[s, 'g'].location = (look[0] * .13, 0, look[1] * .1)
-        z = 1.33 + .05 * wide - .1 * angry + .04 * happy; lids[s].set([V((s * (.12 + .68 * u), -.69, z + (.13 - .05 * angry) * sin(u * pi) + (.16 * u - .05) * angry - .04 * (1 - angry) * u)) for u in [i / 23 for i in range(24)]], [.018 + .042 * sin(min(1, .12 + i / 23 * .85) * pi) for i in range(24)])
-tube('grin', CHROME, [(x, -1.09 + .16 * x * x, -.62 + .3 * x * x) for x in [i / 12 * .62 for i in range(-12, 13)]], .05); block('teeth', TEETH, (0, -1.07, -.5), (.78, .1, .17), .04, car); tube('grint', CHROME, [(x, -1.09 + .16 * x * x, -.4 + .02 * x * x) for x in [i / 12 * .6 for i in range(-12, 13)]], .035)
-for x in (-.26, -.13, 0, .13, .26): tube('tooth', TONGUE, [(x, -1.125, -.57), (x, -1.125, -.43)], .008)
-for s in (-1, 1):
-    block('door', YEL, (s * 1.02, .1, -.4), (.16, 1.25, .62), .07, car); tube('stripe', PINKB, [(s * 1.12, -.45, -.4), (s * 1.12, .66, -.4)], .045); tube('rail', CHROME, [(s * 1.05, -.45, .0), (s * 1.05, .75, .0)], .035)
-    for i in range(5): ball('gem', (TEAL, VIOB)[i % 2], (s * 1.13, -.36 + i * .23, -.55), (.03, .06, .06), car, 20)
-    tube('skirtp', VIOB, [(s * 1.17, .8, .55), (s * 1.17, 2.0, .55)], .05)
+        smiles[s].o.hide_render = not laugh; k = max(.07, (1 - shut) * (1 - .3 * angry) + .06 * wide); eyes[s].scale = (.001,) * 3 if laugh else (1 + .05 * wide, 1, k); eyes[s].location.z = .9 - .06 * angry; eyes[s, 'g'].location = (look[0] * .085, 0, look[1] * .08)
+        z = 1.33 + .03 * wide - .1 * angry + .02 * happy; lids[s].set([V((s * (.2 + .46 * u), FY + .02 + .07 * u * u, z + .07 * sin(u * pi) + (.17 * u - .06) * angry - .03 * (1 - angry) * u)) for u in [i / 23 for i in range(24)]], ends(24, .028, 3))
+tube('grin', LED, [(x, -1.262 + .3 * x * x, -.25 + .75 * x * x) for x in [i / 14 * .3 for i in range(-14, 15)]], ends(29, .03, 3))
+plate('bumper', INK, 1.5, .2, .1, 0, .1, (lambda e: (setattr(e, 'location', (0, -1.13, -.72)), e)[1])(empty('bump', car)), .1)
 # front wheel
-fork = empty('fork', car); fork.location = (0, -1.0, -1.09); wheel(fork, (0, 0, 0), .36, 0); tube('mud', YEL, [(0, .6 * cos(a), .6 * sin(a)) for a in [i / 15 * pi * .9 + .2 for i in range(16)]], .12, fork)
-# canopy with a fringe of tassels, lamps on the roof
-import bmesh
-me = bpy.data.meshes.new('roof'); vs = []; nx, ny = 25, 21
-for j in range(ny):
-    for i in range(nx): u, v = i / (nx - 1) * 2 - 1, j / (ny - 1) * 2 - 1; vs.append((1.18 * u, .72 + 1.5 * v, 1.62 + .42 * (1 - abs(u) ** 2.6) * (1 - .35 * abs(v) ** 3)))
-me.from_pydata(vs, [], [(j * nx + i, j * nx + i + 1, (j + 1) * nx + i + 1, (j + 1) * nx + i) for j in range(ny - 1) for i in range(nx - 1)]); rf = ob('roof', me, CANVAS, car); smooth(rf); rf.modifiers.new('s', 'SOLIDIFY').thickness = .07
-tassels = []; edge = [(1.18 * (i / 12 - 1), -.8, 1.62 + .42 * (1 - abs(i / 12 - 1) ** 2.6) * .65) for i in range(25)]; tube('piping', PINKB, edge, .05); tube('piping2', VIOB, [(-1.2, -.8, 1.6), (-1.2, 2.2, 1.6)], .05); tube('piping3', VIOB, [(1.2, -.8, 1.6), (1.2, 2.2, 1.6)], .05)
-for i in range(1, 24): x, y, z = edge[i]; m = (PINKB, YEL, TEAL, VIOB)[i % 4]; tp = empty('tp', car); tp.location = (x, y - .03, z - .06); tassels.append(tp); tube('tassel', m, [(0, 0, 0), (0, 0, -.18)], [.022, .05], tp); ball('bob', m, (0, 0, -.02), .04, tp, 16)
-for i in range(7): x = (i - 3) * .3; ball('bulb', (BA, RA, RB)[i % 3], (x, -.72, 1.9 + .16 * (1 - (x / 1.1) ** 2)), .07, car, 24)
-# blue-eye charm, plate
-ball('charm', TEAL, (0, -.72, 1.34), (.12, .04, .12), car); ball('charm2', TEETH, (0, -.76, 1.34), (.075, .02, .075), car); ball('charm3', PUP, (0, -.78, 1.34), (.035, .015, .035), car)
-# the sign it carries: the task goes here
-sign = empty('sign'); block('board', WOOD, (0, 0, 0), (4.7, .14, 2.3), .06, sign); 
-for z in (-1.16, 1.16): tube('sf', PINKB, [(-2.36, -.02, z), (2.36, -.02, z)], .085, sign)
-for x in (-2.36, 2.36): tube('sf', PINKB, [(x, -.02, -1.16), (x, -.02, 1.16)], .085, sign)
-for i in range(34): u = i / 34 * 14.08; x, z = ((-2.36 + u, 1.16) if u < 4.72 else (2.36, 1.16 - (u - 4.72)) if u < 7.04 else (2.36 - (u - 7.04), -1.16) if u < 11.76 else (-2.36, -1.16 + u - 11.76)); ball('sb', BA if i % 2 else BB, (x, -.13, z), .06, sign, 20)
+fork = empty('fork', car); fork.location = (0, -1.0, -1.09); wheel(fork, (0, 0, 0), .38, 0); mg = tube('mud', PEARL, [(0, .62 * cos(a), .62 * sin(a)) for a in [i / 23 * pi * .8 + .42 for i in range(24)]], [.05 + .1 * sin(pi * i / 23) ** .5 for i in range(24)], fork); mg.o.scale = (1.5, 1, 1)
+# the roof: a dark glass panel in a pearl frame, with a line of light over the face
+solid('roof', PEARL, [(-.72, 1.7), (-.5, 1.84), (.2, 1.96), (1.1, 1.95), (1.8, 1.82), (2.06, 1.64), (1.7, 1.7), (.6, 1.78), (-.2, 1.72)], 1.13, .05, car, lambda x, y, z: (x, y + .14 * (x / 1.1) ** 2 * (y < 0), z - .13 * (abs(x) / 1.1) ** 2.5))
+solid('roofg', INK, [(-.36, 1.87), (.2, 1.985), (1.1, 1.975), (1.66, 1.87), (1.1, 1.93), (.2, 1.93)], .86, .02, car, lambda x, y, z: (x, y, z - .13 * (abs(x) / 1.1) ** 2.5))
+tassels = []; L = [(x, -.75 + .14 * (x / 1.1) ** 2, 1.7 - .13 * (abs(x) / 1.1) ** 2.5) for x in [i / 48 * 2.04 - 1.02 for i in range(49)]]
+for i in range(24): tube('bar', SEG[i], L[i * 2:i * 2 + 3], .042)
+# the sign it carries: a thin screen with an edge of light; the task goes here
+plate('board', paint('board', [(0, '#2a0f63'), (.5, '#1a0b45'), (1, '#12082f')], (.1, 0, .22, sign), .5, .25, .6, .25), 4.7, 2.3, .42, 0, .12, sign)
+edge = rrect(4.74, 2.34, .44, 12); edge = [V((x, -.02, z)) for x, z in edge]; d = [0]
+for a, b in zip(edge, edge[1:] + edge[:1]): d.append(d[-1] + (b - a).length)
+def along(u): u = u % 1 * d[-1]; i = max(j for j in range(len(edge)) if d[j] <= u); return edge[i].lerp(edge[(i + 1) % len(edge)], (u - d[i]) / ((d[i + 1] - d[i]) or 1))
+for i in range(48): tube('neon', SEG[i % 24], [along((i + j / 8) / 48) for j in range(9)], .05, sign)
 FLOOR = -3.6; SC = 1.3; PIV = V((0, 1.3, -1.62)); desk.location.y = 3.2
 fl = bpy.data.meshes.new('floor'); fl.from_pydata([(-16, -7, FLOOR), (16, -7, FLOOR), (16, 5, FLOOR), (-16, 5, FLOOR)], [], [(0, 1, 2, 3)]); fo = ob('floor', fl, desk.data.materials[0]); fo.is_shadow_catcher = True
 def drive(x, y, yaw, pitch=0, roll=0, lift=0, squash=0, spin=0, steer=0): # (x, y): the middle of the car on the ground; pitch lifts the nose, over the back wheels
     P = V((x, y, FLOOR + lift)) + Matrix.Rotation(yaw, 3, 'Z') @ (V((0, PIV.y, 0)) * SC); car.scale = (SC * (1 + .4 * squash), SC * (1 - squash), SC * (1 + .3 * squash)); car.rotation_euler = (-pitch, roll, yaw); R = Euler((-pitch, roll, yaw)).to_matrix(); car.location = P - R @ (PIV * SC)
     for w in wheels: w.rotation_euler.x = spin
     fork.rotation_euler.z = steer
-for n, e, c in (('key', 820, '#fff1dc'), ('fill', 260, '#f3e4ff'), ('rimP', 420, '#ff9cc8'), ('rimV', 460, '#b79bff'), ('soft', 160, '#ffffff')): bpy.data.objects[n].data.energy = e; bpy.data.objects[n].data.color = hexc(c)[:3]
+for n, e, c in (('key', 760, '#fff6ee'), ('fill', 240, '#f1ecff'), ('rimP', 420, '#ffb0c8'), ('rimV', 460, '#b0b4ff'), ('soft', 160, '#ffffff')): bpy.data.objects[n].data.energy = e; bpy.data.objects[n].data.color = hexc(c)[:3]
 from bpy_extras.object_utils import world_to_camera_view
 if __name__ == '__main__':
     from tukmotion import pose

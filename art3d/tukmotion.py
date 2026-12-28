@@ -25,12 +25,12 @@ def pose(A, t):
     for i, q in enumerate(A.tassels): q.rotation_euler = (keys(t, (.4, .5), (.8, .3), (1.1, -.2), (1.3, .3), (1.48, -.8), (1.6, .3), (1.86, -.9), (2.0, .4), (2.3, 0), (2.6, .5), (2.72, -1.1), (2.85, .6), (3.0, -.4), (3.2, .15), (3.5, 0), (8.0, 0), (8.3, .2)) + .07 * sin(2 * pi * (t - 4.5) * 2 + i * .7), (keys(t, (.4, 0), (.65, -.6), (.95, .5), (1.15, -.15), (1.3, 0), (8.0, 0), (8.3, .5)) if t < 4.5 or t > 7.5 else 0) + .1 * hop * (1 if i % 2 else -1), 0)
     # the sign spins out of the car and lands beside it
     k = keys(t, (3.3, 0), (3.85, 1.12), (4.02, .96), (4.15, 1.01), (4.25, 1)) if t < 4.5 else 1 - ease(seg(t, 7.5, 7.88)); k = max(.001, k); u = ease(seg(t, 3.3, 3.95)) if t < 4.5 else 1 - ease(seg(t, 7.5, 7.88)); a, b = V((2.4, .6, -.3)), V((-2.85, .5, .85)); p = a.lerp(b, u); p.z += 1.7 * sin(u * pi)
-    A.sign.location = p; A.sign.scale = (k,) * 3; A.sign.rotation_euler = (0, keys(t, (3.3, -.9), (3.95, .14), (4.12, -.03), (4.25, .03)) if t < 4.5 else .03 + .9 * (1 - u), (1 - u) * 2 * pi)
+    A.sign.location = p; A.sign.scale = (k,) * 3; A.sign.rotation_euler = (0, keys(t, (3.3, -.9), (3.95, .14), (4.12, -.03), (4.25, 0)) if t < 4.5 else .9 * (1 - u), (1 - u) * 2 * pi)
     lights(A, t)
 def ride(A, t, x):
     s = 2 * pi * 2 * t; A.drive(x, 0, YAW, .045 * sin(s), .025 * sin(s + 1), .13 * max(0, sin(s)) + .04 * abs(sin(2 * s + .6)), .025 * -sin(s), (t % .5) / .5 * 2 * pi * 2, 0); A.face((.35, 0), 0, .2, .15, 0)
     for i, q in enumerate(A.tassels): q.rotation_euler = (.5 + .22 * sin(s + i * .5), .18 * sin(2 * s + i), 0)
     lights(A, t)
-def lights(A, t):
-    on = lambda ph: 1 if ((t + 40) * 4 + ph) % 2 < 1 else 0
-    for m, ph, lo, hi in ((A.BA, 0, .25, 2.6), (A.BB, 1, .15, 2.4), (A.RA, 0, .15, 2.2), (A.RB, 1, .15, 2.0)): next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Strength'].default_value = hi if on(ph) else lo
+def lights(A, t): # colour runs along the light strips
+    k = .3 * (seg(t, .4, 1) * (1 - seg(t, 7.6, 8.3)) if t < 20 else 0)
+    for i, m in enumerate(A.SEG): next(n for n in m.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Strength'].default_value = 1.15 * (1 + k * sin(2 * pi * (t - i / 12)))
