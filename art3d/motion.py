@@ -61,5 +61,6 @@ def pose(A, t):
     for sx in (-1, 1):
         s = (sw if sx < 0 else sw2) * bob; o = fl * .55
         A.legs[sx].pose(B(sx * .33, 0, -.75), B(sx * (.42 + .12 * cr) + o * .4, -.35 - .1 * s - .35 * cr, -1.42 + .22 * cr), B(sx * .5 + o, .28 + .16 * s + .25 * abs(fl), -1.98 + .4 * cr + .05 * s), (R @ A.Matrix.Rotation(.45 + .15 * s + .2 * sx, 4, 'X') @ A.Matrix.Rotation(sx * .25 - o * .3, 4, 'Z')).to_euler())
+    if hasattr(A, 'bag'): A.bag.rotation_euler = (-p * .7, max(-.04, -ro * .75 + .09 * sw2 * bob + keys(t, (0, 0), (.55, .3), (.95, -.35), (1.3, .16), (1.6, -.05), (2.3, 0), (2.42, .22), (2.65, -.12), (3.9, 0), (4.2, .3), (4.7, .12), (5.75, .15), (6.0, -.4), (6.3, .12), (6.6, 0))), 0) # her bag hangs and swings, never into her
     bpy.context.view_layer.update(); hand = A.arms[-1].hand
     return hand.matrix_world @ A.arms[-1].tips[3]

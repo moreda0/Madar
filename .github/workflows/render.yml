@@ -4,14 +4,14 @@ permissions: { contents: write }
 jobs:
   frames:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 45
     strategy: { fail-fast: false, matrix: { part: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17] } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with: { python-version: '3.13' }
-      - run: sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libgl1 libegl1 libxkbcommon0 && pip install -q bpy==5.3.1
-      - run: mkdir out && cd art3d && python astro.py ../out --w 1120 --s 28 $(python -c "print(*[n/24 for n in range(48,68) if n%18==${{ matrix.part }}])") | grep DONE
+      - run: sudo apt-get install -y -qq libxi6 libxxf86vm1 libxfixes3 libxrender1 libsm6 libgl1 libegl1 libxkbcommon0 && pip install -q bpy==5.3.1 scikit-image
+      - run: mkdir out && cd art3d && python tuktuk.py ../out --w 1344 --s 28 $(python -c "print(*[n/24 for i,n in enumerate([*range(4,216),*range(480,492)]) if i%18==${{ matrix.part }}])") | grep DONE
       - uses: actions/upload-artifact@v4
         with: { name: "f${{ matrix.part }}", path: out }
   pack:
