@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 type Rec = Record<string, any>
 let handler: (r: Request) => Promise<Response>
 let kept: Map<number, Rec>, lastContext: Rec, refuse: boolean, cut: boolean
+let field: 'datas' | 'raw' // Odoo 20 has no `datas`: `raw` takes base64 and comes back as {content, size}
 let rights: Rec, failInsert: boolean, tables: Record<string, Rec[]>
 
 vi.stubGlobal('Deno', { env: { get: () => 'x' }, serve: (h: typeof handler) => { handler = h } })
@@ -12,14 +13,16 @@ vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
   if (refuse) return Response.json({ name: 'werkzeug.exceptions.Unauthorized', message: 'Invalid apikey' }, { status: 401 })
   if (model === 'res.users') return Response.json({})
   const p = JSON.parse(String(init.body))
+  if (method === 'fields_get') return Response.json(field === 'raw' ? { raw: { type: 'binary' } } : { datas: { type: 'binary' }, raw: { type: 'binary' } })
+  if ([...Object.keys(p.vals_list?.[0] ?? {}), ...(p.fields ?? [])].includes(field === 'raw' ? 'datas' : 'raw')) return Response.json({ message: "Invalid field in 'ir.attachment'" }, { status: 500 })
   if (method === 'create') {
     const id = kept.size + 1, v = p.vals_list[0]
-    kept.set(id, { ...v, id, file_size: Buffer.from(v.datas, 'base64').length - (cut ? 1 : 0) }); lastContext = p.context
+    kept.set(id, { ...v, id, file_size: Buffer.from(v[field], 'base64').length - (cut ? 1 : 0) }); lastContext = p.context
     return Response.json([id])
   }
   if (method === 'unlink') { p.ids.forEach((i: number) => kept.delete(i)); return Response.json(true) }
   const row = kept.get(p.domain[0][2])
-  return Response.json(row ? [row] : [])
+  return Response.json(row ? [field === 'raw' ? { ...row, raw: { content: row.raw, size: row.file_size } } : row] : [])
 })
 vi.mock('npm:@supabase/supabase-js@2', () => ({
   createClient: () => ({
@@ -61,7 +64,8 @@ beforeEach(() => {
   }
 })
 
-describe('task files in Odoo', () => {
+describe.each([['19', 'datas'], ['20', 'raw']] as const)('task files in Odoo %s', (_, has) => {
+  beforeEach(() => { field = has })
   it('keeps the exact bytes, tells Odoo not to shrink photos, and alerts the other side', async () => {
     const bytes = new Uint8Array([0, 255, 13, 10, 200])
     expect((await upload(bytes, '../x\u202egpj.jpg')).status).toBe(200)
