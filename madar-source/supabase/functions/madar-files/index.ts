@@ -37,6 +37,7 @@ class Odoo {
   private uid = 0
   private dbName: string
   private mode: 'json2' | 'jsonrpc' | null = null
+  private field?: 'datas' | 'raw'
   constructor(private c: Pick<Store, 'url' | 'db' | 'login' | 'api_key'>) { this.dbName = c.db }
 
   /** Only the classic API needs a database name. The server's own list first: Odoo.sh names look like mycompany-main-123456.
@@ -102,9 +103,14 @@ class Odoo {
     throw r.status >= 502 ? new Fail('unreachable', 502, msg) : new Fail('odoo-error', 502, msg.slice(0, 300))
   }
 
+  /** where the bytes are: `datas` up to Odoo 19. Odoo 20 dropped it: `raw` takes base64 and comes back as {content, size} */
+  private async bytesField(): Promise<'datas' | 'raw'> {
+    return this.field ??= (await this.call('fields_get', { allfields: ['datas', 'raw'] }, { attributes: ['type'] }))?.datas ? 'datas' : 'raw'
+  }
+
   async add(name: string, mimetype: string, description: string, bytes: Uint8Array): Promise<number> {
     // without image_no_postprocess Odoo shrinks photos to 1920 pixels and saves them again at a lower quality
-    const ids = await this.call('create', { vals_list: [{ name, mimetype, description, datas: Buffer.from(bytes).toString('base64') }] }, { context: { image_no_postprocess: true } })
+    const ids = await this.call('create', { vals_list: [{ name, mimetype, description, [await this.bytesField()]: Buffer.from(bytes).toString('base64') }] }, { context: { image_no_postprocess: true } })
     const id = Number(Array.isArray(ids) ? ids[0] : ids)
     if (!id) throw new Fail('odoo-error', 502, 'no id')
     return id
@@ -113,8 +119,9 @@ class Odoo {
     return (await this.call('search_read', {}, { domain: [['id', '=', id]], fields, limit: 1 }))[0] ?? null
   }
   async read(id: number): Promise<Uint8Array<ArrayBuffer> | null> {
-    const row = await this.find(id, ['datas'])
-    return row?.datas ? new Uint8Array(Buffer.from(row.datas, 'base64')) : null
+    const field = await this.bytesField(), value = (await this.find(id, [field]))?.[field]
+    const text = typeof value === 'string' ? value : value?.content
+    return text ? new Uint8Array(Buffer.from(text, 'base64')) : null
   }
   async remove(id: number) {
     if (await this.find(id, ['name'])) await this.call('unlink', { ids: [id] }, {})
