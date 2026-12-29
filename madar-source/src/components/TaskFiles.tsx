@@ -23,8 +23,9 @@ export function TaskFiles({ task }: { task: Task }) {
     let off = false
     const load = () => { taskFiles(taskId).then((r) => { if (!off && r) setList(r) }) }
     load()
+    const again = setTimeout(load, 3000) // a new status takes a moment to reach the server, and it decides what may be removed
     window.addEventListener('focus', load)
-    return () => { off = true; window.removeEventListener('focus', load) }
+    return () => { off = true; clearTimeout(again); window.removeEventListener('focus', load) }
   }, [taskId, task.status, task.assigneeId])
   useEffect(() => () => { if (shown) URL.revokeObjectURL(shown.url) }, [shown])
 
