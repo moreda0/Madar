@@ -4,6 +4,7 @@ import { assignableUsers, useMyCompanies } from '../lib/access'
 import { tasksWord } from '../lib/assistant'
 import { MeetingRecorder } from '../lib/audio'
 import { ListenCard, useListen } from './ListenCard'
+import { FreeUsed, TextGoes } from './TextGoes'
 import { MeetingError, tasksFromSpeech, transcribeMeeting } from '../lib/sync'
 import { toReview } from '../lib/voice'
 import type { ID, Priority } from '../lib/types'
@@ -187,12 +188,13 @@ export default function VoiceTasks({ onClose }: { onClose: () => void }) {
             )}
             {rows.length > 0 && !recording && step === 'capture' && <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setError(''); setStep('review') }}>ارجع للمهام اللي طلعت ({rows.length})</button>}
 
-            <div className="muted" style={{ fontSize: 12 }}>{here ? 'صوتك بيتحوّل لكلام على الكمبيوتر ده ومش بيخرج منه. والكلام المكتوب بيتبعت مشفّر لخدمة Cloudflare عشان يتحول لمهام.' : 'كلامك بيتبعت مشفّر لخدمة Cloudflare عشان يتحول لمهام.'} سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. ومدار مش بيحفظ التسجيل ولا الكلام، المهام بس.</div>
+            <div className="muted" style={{ fontSize: 12 }}><TextGoes here={here} /> ومدار مش بيحفظ التسجيل ولا الكلام، المهام بس.</div>
           </>
         )}
 
         {step === 'review' && (
           <>
+            <FreeUsed />
             {forAll.length > 0 && (
               <label className="field">
                 <span>{tasksWord(unowned.length)} من غير مسؤول. لو كلهم لشخص واحد، اختاره هنا</span>

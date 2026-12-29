@@ -843,6 +843,17 @@ export interface MeetingDraft {
   decisions: string[]
   points: string[]
   tasks: { title: string; description: string; assigneeId: string | null; dueAt: string | null; priority: string }[]
+  off?: string
+}
+
+/** Which service reads the written words: Claude once its key is on the server, else Cloudflare. Unknown until the server says */
+export const useTextGoes = create<{ to: '' | 'claude' | 'cloudflare'; off: string }>()(() => ({ to: '', off: '' }))
+export async function checkTextGoes() {
+  if (useTextGoes.getState().to) return
+  try {
+    const d = await callMeetings({ only: 'where' }) as { text?: string }
+    if (d?.text === 'claude' || d?.text === 'cloudflare') useTextGoes.setState({ to: d.text })
+  } catch { /* an older function, or no connection: the page names both */ }
 }
 
 export class MeetingError extends Error {
@@ -917,11 +928,16 @@ export async function transcribeMeeting(parts: File[], context: unknown, onStep?
 }
 
 /** Text -> minutes + proposed tasks. Throws an Arabic message the page can show. */
-export const processMeeting = async (transcript: string, context: unknown): Promise<MeetingDraft> => await callMeetings({ transcript, context }) as MeetingDraft
+export const processMeeting = async (transcript: string, context: unknown): Promise<MeetingDraft> => {
+  const d = await callMeetings({ transcript, context }) as MeetingDraft
+  useTextGoes.setState({ off: d.off ?? '' })
+  return d
+}
 
 /** What someone said -> the tasks in it, for review (components/VoiceTasks.tsx). Same function, another question */
 export const tasksFromSpeech = async (transcript: string, context: unknown): Promise<SaidTask[]> => {
-  const d = await callMeetings({ transcript, context, only: 'tasks' }) as { tasks?: SaidTask[] }
+  const d = await callMeetings({ transcript, context, only: 'tasks' }) as { tasks?: SaidTask[]; off?: string }
+  useTextGoes.setState({ off: d?.off ?? '' })
   return Array.isArray(d?.tasks) ? d.tasks : []
 }
 

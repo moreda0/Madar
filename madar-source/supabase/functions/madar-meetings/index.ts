@@ -14,12 +14,16 @@
 //    -> saves the meeting and its tasks straight into Madar (each task lands on its person, who gets an alert)
 //       and answers {ok, meetingId, minutes (ready-to-send text), tasks, link}.
 //
-// Speech and text go to one place only: Cloudflare Workers AI, on its free plan. It doesn't train on them or keep them after
-// the request (developers.cloudflare.com/workers-ai/platform/data-usage). Never log what was said, here or in errors.
-// Secrets: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN (Workers AI token), MEETINGS_INBOX_KEY. Optional: MEETING_MODELS
+// Speech goes to one place only: Cloudflare Workers AI, on its free plan. It doesn't train on it or keep it after the request
+// (developers.cloudflare.com/workers-ai/platform/data-usage).
+// Text goes to Claude when ANTHROPIC_API_KEY is set (paid; not used for training, deleted within 30 days), and to Cloudflare when
+// it isn't, or when Claude can't answer. The sound never goes to Claude. The app asks {only: 'where'} to tell people which one it is.
+// Never log what was said, here or in errors.
+// Secrets: CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_API_TOKEN (Workers AI token), MEETINGS_INBOX_KEY. Optional: ANTHROPIC_API_KEY, MEETING_MODELS
 // (tried in order), SPEECH_MODEL, APP_URL, TZ_DEFAULT.
 import { Buffer } from 'node:buffer'
 import { createClient } from 'npm:@supabase/supabase-js@2'
+import Anthropic from 'npm:@anthropic-ai/sdk@1.3.0'
 
 const env = (k: string, d = '') => Deno.env.get(k) ?? d
 const cors = {
@@ -214,9 +218,73 @@ function clean(raw: unknown, ctx: Ctx, tz: string): Minutes {
   }
 }
 
-async function askModel(prompt: string, system: string, schema: unknown, name: string): Promise<unknown> {
+/* ---------- Claude, for the text only ---------- */
+
+const claudeKey = () => env('ANTHROPIC_API_KEY').trim()
+/** Why Claude didn't answer; the app says so, because the free model understands Egyptian less well */
+type Off = 'credit' | 'key' | 'busy'
+
+const FIXES = `
+
+- fixes: الكلمات اللي اتسمعت غلط في النص وانت متأكد من أصلها من السياق ومن النطق. heard: الكلام زي ما هو مكتوب في <transcript> بالحرف (من كلمة لـ 6 كلمات، بالقدر اللي يخليه مميز)، و meant: اللي اتقال فعلًا بالعامية المصرية زي ما هو، من غير ما تحوّله لفصحى.
+  أمثلة: "كلهم مشكلين خطر" = "كلهم مسجلين خطر"، "جيت اتكحليها عامليها" = "جيتي تكحليها عميتيها". صلّح بس اللي بيغيّر المعنى، مش الإملا. ولو مش متأكد سيبها زي ما هي.`
+const FIXES_SCHEMA = { type: 'array', items: { type: 'object', additionalProperties: false, required: ['heard', 'meant'], properties: { heard: { type: 'string' }, meant: { type: 'string' } } } }
+
+/** The transcript with Claude's corrections in it. One that isn't in the text word for word, or that rewrites too much, is left out */
+function repair(text: string, fixes: unknown): string {
+  for (const f of Array.isArray(fixes) ? fixes.slice(0, 400) : []) {
+    const heard = String(f?.heard ?? '').trim(), meant = String(f?.meant ?? '').trim()
+    if (heard.length < 3 || !meant || heard === meant || meant.length > heard.length * 2 + 10 || heard.split(/\s+/).length > 10) continue
+    // whole words only, so a short one doesn't change the middle of another
+    const at = new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${heard.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\p{L}\\p{M}\\p{N}])`, 'gu')
+    text = text.replace(at, () => meant)
+  }
+  return text
+}
+
+async function askClaude(prompt: string, system: string, schema: unknown, ms: number): Promise<{ made: unknown } | { off: Off }> {
+  try {
+    const res = await new Anthropic({ apiKey: claudeKey(), timeout: ms, maxRetries: 0 }).beta.messages.create({
+      model: 'claude-opus-5-6',
+      max_tokens: 16000,
+      betas: ['server-side-fallback-2026-07-01'],
+      fallbacks: 'default',
+      // a long meeting has to be answered before the server function is cut off
+      output_config: { effort: prompt.length > 25_000 ? 'low' : 'medium', format: { type: 'json_schema', schema: schema as Record<string, unknown> } },
+      system,
+      messages: [{ role: 'user', content: prompt }],
+    })
+    console.log('claude', res.stop_reason, res.usage.input_tokens, res.usage.output_tokens)
+    if (res.stop_reason !== 'end_turn') return { off: 'busy' }
+    const text = res.content.filter((b) => b.type === 'text').pop()
+    return text?.type === 'text' ? { made: JSON.parse(text.text) } : { off: 'busy' }
+  } catch (e) {
+    // by number only: the words of an error could repeat what was said
+    const status = e instanceof Anthropic.APIError ? e.status : 0
+    console.error('claude failed', status ?? 0, (e as Error)?.name)
+    // 402: no credit left. A spending limit set in the account answers 400 or 429, told apart by its words
+    const spent = status === 402 || ((status === 400 || status === 429) && /credit|spend|usage limit/i.test((e as Error).message))
+    return { off: spent ? 'credit' : status === 401 || status === 403 ? 'key' : 'busy' }
+  }
+}
+
+/** Claude when there is a key for it, else (or when it can't) the free models */
+async function askBest(prompt: string, system: string, schema: { properties: Record<string, unknown>; required: string[] }, name: string, withFixes = false) {
+  const began = Date.now()
+  let off: Off | undefined
+  if (claudeKey()) {
+    const more = withFixes ? { ...schema, required: [...schema.required, 'fixes'], properties: { ...schema.properties, fixes: FIXES_SCHEMA } } : schema
+    const got = await askClaude(prompt, withFixes ? system + FIXES : system, more, 100_000)
+    if ('made' in got) return { made: got.made, by: 'claude' as const }
+    off = got.off
+  }
+  needKeys()
+  return { made: await askModel(prompt, system, schema, name, 140_000 - (Date.now() - began)), by: 'cloudflare' as const, off }
+}
+
+async function askModel(prompt: string, system: string, schema: unknown, name: string, ms: number): Promise<unknown> {
   // the server function itself is cut off at 150 seconds
-  const until = Date.now() + 125_000
+  const until = Date.now() + Math.min(ms, 125_000)
   let last = new Fail('failed', 502)
   for (const model of env('MEETING_MODELS', '@cf/openai/gpt-oss-120b,@cf/google/gemma-4-26b-a4b-it').split(',').map((x) => x.trim()).filter(Boolean)) {
     // the exact shape first; a model that refuses it is asked in words only
@@ -253,7 +321,6 @@ function clockOf(ctx: Ctx) {
 
 /** One person's list, said in one go -> separate tasks. The app decides who each name is (src/lib/voice.ts) */
 async function tasksOf(said: string, ctx: Ctx) {
-  needKeys()
   if (said.trim().length < 5) throw new Fail('too-short')
   const { tz, at } = clockOf(ctx)
   // the model reads days from a list instead of counting them
@@ -262,7 +329,7 @@ async function tasksOf(said: string, ctx: Ctx) {
     const d = new Date(today + i * 864e5)
     return `${d.toISOString().slice(0, 10)} ${d.toLocaleDateString('ar-EG', { timeZone: 'UTC', weekday: 'long' })}${[' = النهارده', ' = بكرة', ' = بعد بكرة'][i] ?? ''}`
   })
-  const made = await askModel(`<now>${at.toLocaleString('sv-SE', { timeZone: tz })}</now>
+  const { made, by, off } = await askBest(`<now>${at.toLocaleString('sv-SE', { timeZone: tz })}</now>
 <days>
 ${days.join('\n')}
 </days>
@@ -275,29 +342,29 @@ ${said.slice(0, 20000)}
   if (!Array.isArray(rows)) throw new Fail('failed', 502)
   const raw = rows.filter((t: Rec) => String(t?.title ?? '').trim())
   const companies = new Set((ctx.companies ?? []).map((c) => c.id))
-  return clean({ tasks: raw }, ctx, tz).tasks.map(({ assigneeId: _, ...t }, i) => ({
+  const tasks = clean({ tasks: raw }, ctx, tz).tasks.map(({ assigneeId: _, ...t }, i) => ({
     ...t,
     who: String(raw[i].who ?? '').trim() || null,
     companyId: companies.has(raw[i].companyId) ? raw[i].companyId : null,
   }))
+  return { tasks, by, off }
 }
 
 /** Text or a recording -> minutes */
-async function minutesOf(input: { transcript?: string; audio?: Blob | null }, ctx: Ctx): Promise<Minutes & { transcript: string }> {
-  needKeys()
+async function minutesOf(input: { transcript?: string; audio?: Blob | null }, ctx: Ctx): Promise<Minutes & { transcript: string; by: string; off?: Off }> {
   const transcript = input.audio ? await transcribe(input.audio) : input.transcript ?? ''
   if (input.audio && !transcript) throw new Fail('empty-audio')
   if (transcript.replace(/\s+/g, ' ').trim().length < 20) throw new Fail('too-short')
 
   const { tz, at } = clockOf(ctx)
   const context = { now: at.toLocaleString('sv-SE', { timeZone: tz }), today: at.toLocaleDateString('ar-EG', { timeZone: tz, weekday: 'long' }), timezone: tz }
-  const made = await askModel(`<context>${JSON.stringify(context)}</context>
+  const { made, by, off } = await askBest(`<context>${JSON.stringify(context)}</context>
 <companies>${JSON.stringify(ctx.companies ?? []).slice(0, 5000)}</companies>
 <people>${JSON.stringify(ctx.people ?? []).slice(0, 30000)}</people>
 <transcript>
 ${transcript.slice(0, 150000)}
-</transcript>`, SYSTEM, SCHEMA, 'minutes')
-  return { transcript, ...clean(made, ctx, tz) }
+</transcript>`, SYSTEM, SCHEMA, 'minutes', true)
+  return { transcript: by === 'claude' ? repair(transcript, (made as Rec | null)?.fixes) : transcript, ...clean(made, ctx, tz), by, off }
 }
 
 /* ---------- the inbox: save straight into Madar ---------- */
@@ -504,8 +571,9 @@ async function fromApp(req: Request) {
     ctx = body.context ?? {}
     only = String(body.only ?? '')
   }
+  if (only === 'where') return json({ text: claudeKey() ? 'claude' : 'cloudflare' })
   if (audio && only === 'transcript') return json({ transcript: await transcribe(audio) })
-  if (only === 'tasks') return json({ tasks: await tasksOf(transcript, ctx) })
+  if (only === 'tasks') return json(await tasksOf(transcript, ctx))
   return json(await minutesOf({ transcript, audio }, ctx))
 }
 

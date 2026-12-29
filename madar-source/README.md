@@ -70,4 +70,6 @@ x-madar-key: <MEETINGS_INBOX_KEY>
 {"audio_url": "...", "from_phone": "2010...", "title": "optional", "company": "optional name"}   // or "transcript": "..."
 ```
 It saves the meeting and tasks straight into Madar and answers `{ok, meetingId, minutes, tasks, link}` (minutes are ready to send back on WhatsApp).
+With the optional secret `ANTHROPIC_API_KEY`, Claude (`claude-opus-5-6`) reads the written words instead of Cloudflare: it writes the minutes and tasks and returns the misheard words it is sure of, which `repair()` puts right in the transcript. The sound never goes to Claude. When Claude can't answer (no credit, bad key, too slow), the free models do it and the page says so. `{only: 'where'}` tells the app which one is on, for the privacy text (`src/components/TextGoes.tsx`).
+
 Secrets: `CLOUDFLARE_ACCOUNT_ID`, `CLOUDFLARE_API_TOKEN` (a Workers AI token) and `MEETINGS_INBOX_KEY`. Optional: `SPEECH_MODEL`, `MEETING_MODELS` (tried in order). The free plan allows 10,000 neurons a day (about two hours of meetings) and stops there instead of charging. Cloudflare says it doesn't train on the content or keep it after the request: https://developers.cloudflare.com/workers-ai/platform/data-usage/

@@ -3,6 +3,7 @@ import { useSearchParams } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { assignableUsers, roleIn, seesAll, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
 import { ListenCard, useListen } from '../components/ListenCard'
+import { FreeUsed, TextGoes } from '../components/TextGoes'
 import { DRAFT_KEY, processMeeting, transcribeMeeting, type MeetingDraft } from '../lib/sync'
 import { MeetingRecorder } from '../lib/audio'
 import { kvDel, kvGet, kvSet } from '../lib/storage'
@@ -308,6 +309,8 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
       if (audio.length) setTranscript(said)
       setProgress(0)
       const d = await processMeeting(said, context())
+      // what was heard, with the misheard words put right
+      if (mode !== 'text' && d.transcript) setTranscript(d.transcript)
       fill(d)
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e))
@@ -420,7 +423,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             )}
 
             {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
-            <div className="muted" style={{ fontSize: 12 }}>{here ? 'الصوت بيتحوّل لكلام على الكمبيوتر ده ومش بيخرج منه. وعشان يطلع المحضر، الكلام المكتوب بيتبعت مشفّر لخدمة Cloudflare.' : 'عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت مشفّر لخدمة Cloudflare.'} سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. التسجيل مش بيتحفظ في مدار بعد حفظ المحضر.</div>
+            <div className="muted" style={{ fontSize: 12 }}><TextGoes here={here} /> التسجيل مش بيتحفظ في مدار بعد حفظ المحضر.</div>
 
             <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8 }}>
               {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>كمّل يدوي</button>}
@@ -433,6 +436,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
 
         {step === 'review' && (
           <>
+            <FreeUsed />
             <label className="field"><span>العنوان</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="اجتماع" /></label>
             <label className="field"><span>الملخص</span><textarea className="textarea input" value={summary} onChange={(e) => setSummary(e.target.value)} /></label>
             <div className="grid grid-2">
