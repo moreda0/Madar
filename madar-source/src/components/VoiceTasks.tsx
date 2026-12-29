@@ -3,6 +3,7 @@ import { ask, useStore, useUI } from '../lib/store'
 import { assignableUsers, useMyCompanies } from '../lib/access'
 import { tasksWord } from '../lib/assistant'
 import { MeetingRecorder } from '../lib/audio'
+import { ListenCard, useListen } from './ListenCard'
 import { MeetingError, tasksFromSpeech, transcribeMeeting } from '../lib/sync'
 import { toReview } from '../lib/voice'
 import type { ID, Priority } from '../lib/types'
@@ -39,6 +40,7 @@ export default function VoiceTasks({ onClose }: { onClose: () => void }) {
   const [rows, setRows] = useState<Row[]>([])
   const [error, setError] = useState('')
   const [writing, setWriting] = useState(false)
+  const here = useListen((x) => x.state === 'ready')
   const [recording, setRecording] = useState(false)
   const [elapsed, setElapsed] = useState(0)
   const recorder = useRef<MeetingRecorder | null>(null)
@@ -163,6 +165,8 @@ export default function VoiceTasks({ onClose }: { onClose: () => void }) {
               </div>
             </div>
 
+            <ListenCard busy={recording || step === 'working'} />
+
             {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
 
             {!recording && step === 'capture' && (
@@ -183,7 +187,7 @@ export default function VoiceTasks({ onClose }: { onClose: () => void }) {
             )}
             {rows.length > 0 && !recording && step === 'capture' && <button className="btn ghost sm" style={{ alignSelf: 'flex-start' }} onClick={() => { setError(''); setStep('review') }}>ارجع للمهام اللي طلعت ({rows.length})</button>}
 
-            <div className="muted" style={{ fontSize: 12 }}>كلامك بيتبعت مشفّر لخدمة Cloudflare عشان يتحول لمهام. سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. ومدار مش بيحفظ التسجيل ولا الكلام، المهام بس.</div>
+            <div className="muted" style={{ fontSize: 12 }}>{here ? 'صوتك بيتحوّل لكلام على الكمبيوتر ده ومش بيخرج منه. والكلام المكتوب بيتبعت مشفّر لخدمة Cloudflare عشان يتحول لمهام.' : 'كلامك بيتبعت مشفّر لخدمة Cloudflare عشان يتحول لمهام.'} سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. ومدار مش بيحفظ التسجيل ولا الكلام، المهام بس.</div>
           </>
         )}
 

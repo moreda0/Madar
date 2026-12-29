@@ -32,8 +32,8 @@ export function cuts(samples: Float32Array, rate = RATE, seconds = PIECE_SECONDS
   return [...out, samples.length]
 }
 
-/** Any recording the browser can read -> WAV pieces. Throws when it can't read it */
-export async function toPieces(file: Blob): Promise<(() => Blob)[]> {
+/** Any recording the browser can read -> one 16 kHz channel. Throws when it can't read it */
+export async function toSound(file: Blob): Promise<Float32Array> {
   const ctx = new OfflineAudioContext(1, 1, RATE)
   const audio = await ctx.decodeAudioData(await file.arrayBuffer())
   const mono = audio.getChannelData(0)
@@ -41,6 +41,12 @@ export async function toPieces(file: Blob): Promise<(() => Blob)[]> {
     const more = audio.getChannelData(c)
     for (let i = 0; i < mono.length; i++) mono[i] = (mono[i] * c + more[i]) / (c + 1)
   }
+  return mono
+}
+
+/** The same, as WAV pieces to send */
+export async function toPieces(file: Blob): Promise<(() => Blob)[]> {
+  const mono = await toSound(file)
   const at = cuts(mono)
   // made one at a time, when its turn comes: a long meeting would fill a phone's memory
   return at.slice(1).map((end, i) => () => wav(mono.subarray(at[i], end)))

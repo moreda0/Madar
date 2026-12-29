@@ -67,16 +67,14 @@ async function workersAI(path: string, body: unknown, ms: number): Promise<any> 
 /* ---------- speech to text ---------- */
 
 /** What was said in a recording; '' when nobody spoke */
-async function transcribe(audio: Blob, ctx: Ctx): Promise<string> {
+async function transcribe(audio: Blob): Promise<string> {
   needKeys()
   if (audio.size > MAX_AUDIO) throw new Fail('too-big', 413)
-  const names = [...(ctx.companies ?? []), ...(ctx.people ?? [])].map((x) => x.name).filter(Boolean).join('، ').slice(0, 400)
   try {
     const d = await workersAI(`run/${env('SPEECH_MODEL', '@cf/openai/whisper-large-v3-turbo')}`, {
       audio: Buffer.from(await audio.arrayBuffer()).toString('base64'),
       language: 'ar', vad_filter: true, condition_on_previous_text: false,
-      // helps it spell the names right
-      ...(names ? { initial_prompt: `اجتماع شغل بالعامية المصرية. أسماء: ${names}.` } : {}),
+      // no initial_prompt: on 60 Egyptian clips, giving it the names made it mishear more, not less
     }, 120_000)
     return String((d.result ?? d).text ?? '').trim()
   } catch (e) {
@@ -90,6 +88,7 @@ async function transcribe(audio: Blob, ctx: Ctx): Promise<string> {
 
 const SYSTEM = `إنتي كاتبة محاضر اجتماعات جوه تطبيق مدار لإدارة المهام.
 هيوصلك نص اجتماع أو مكالمة (غالبًا متحول من صوت، فممكن يبقى فيه أخطاء في الكلمات والأسماء)، ومعاه قايمة الناس في <people>.
+- الكلام عامية مصرية. لو كلمة مش راكبة في الجملة، غالبًا اتسمعت غلط: افهم المقصود من السياق ومن كلمة قريبة منها في النطق. لو المعنى لسه مش واضح سيب الجملة دي، وماتكتبش كلام مالوش معنى.
 - title: عنوان قصير للاجتماع (لحد 8 كلمات).
 - summary: ملخص من 2 لـ 4 جمل بالمصري البسيط.
 - points: أهم النقاط اللي اتناقشت، كل نقطة جملة واحدة.
@@ -135,6 +134,7 @@ const SCHEMA = {
 
 const TASKS_SYSTEM = `أنت بتكتب المهام جوه تطبيق مدار لإدارة المهام.
 هيوصلك في <said> كلام شخص واحد قال كل اللي في دماغه مرة واحدة بالعامية المصرية (متحول من صوت، فممكن يبقى فيه أخطاء). طلّع منه كل مهمة لوحدها.
+- لو كلمة مش راكبة في الجملة، غالبًا اتسمعت غلط: اكتب المقصود لو واضح من السياق ومن كلمة قريبة منها في النطق.
 - كل شغلانة مختلفة مهمة لوحدها، بنفس ترتيب الكلام. تفاصيل نفس الشغلانة بتفضل معاها ومش مهمة جديدة.
 - لو نفس الشغلانة مطلوبة من كذا شخص بالاسم، اعمل مهمة لكل واحد.
 - لو صلّح كلامه ("لأ خليها الأربع"، "سيبك من دي") خد بآخر كلام.
@@ -285,7 +285,7 @@ ${said.slice(0, 20000)}
 /** Text or a recording -> minutes */
 async function minutesOf(input: { transcript?: string; audio?: Blob | null }, ctx: Ctx): Promise<Minutes & { transcript: string }> {
   needKeys()
-  const transcript = input.audio ? await transcribe(input.audio, ctx) : input.transcript ?? ''
+  const transcript = input.audio ? await transcribe(input.audio) : input.transcript ?? ''
   if (input.audio && !transcript) throw new Fail('empty-audio')
   if (transcript.replace(/\s+/g, ' ').trim().length < 20) throw new Fail('too-short')
 
@@ -504,7 +504,7 @@ async function fromApp(req: Request) {
     ctx = body.context ?? {}
     only = String(body.only ?? '')
   }
-  if (audio && only === 'transcript') return json({ transcript: await transcribe(audio, ctx) })
+  if (audio && only === 'transcript') return json({ transcript: await transcribe(audio) })
   if (only === 'tasks') return json({ tasks: await tasksOf(transcript, ctx) })
   return json(await minutesOf({ transcript, audio }, ctx))
 }

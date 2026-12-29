@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { assignableUsers, roleIn, seesAll, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
+import { ListenCard, useListen } from '../components/ListenCard'
 import { DRAFT_KEY, processMeeting, transcribeMeeting, type MeetingDraft } from '../lib/sync'
 import { MeetingRecorder } from '../lib/audio'
 import { kvDel, kvGet, kvSet } from '../lib/storage'
@@ -180,6 +181,9 @@ function MeetingView({ meeting: m, onClose }: { meeting: Meeting; onClose: () =>
 
 interface DraftTask { key: string; on: boolean; title: string; description: string; assigneeId: string; dueAt: string; priority: Priority }
 
+/** A room, not a call: the browser's clean-up for calls wipes out whoever sits far away, and a call playing on the speaker */
+const ROOM: MediaTrackConstraints = { echoCancellation: false, noiseSuppression: false, autoGainControl: true }
+
 /** Kept on the device while working, so a closed page or a dead battery doesn't lose an hour of talk */
 interface SavedDraft {
   companyId: ID; mode: 'live' | 'upload' | 'text'; step: 'capture' | 'review'; transcript: string; file: File | null; parts?: File[]; startedAt: string; minutes: number
@@ -199,6 +203,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const [file, setFile] = useState<File | null>(draft?.file ?? null)
   // a live recording, as five-minute files (older drafts kept it as one)
   const [parts, setParts] = useState<File[]>(draft?.parts ?? (draft?.mode === 'live' && draft.file ? [draft.file] : []))
+  const here = useListen((x) => x.state === 'ready')
   const [told, setTold] = useState(false)
   const [error, setError] = useState('')
   const [startedAt, setStartedAt] = useState<string>(draft?.startedAt ?? new Date().toISOString())
@@ -249,7 +254,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const startRec = async () => {
     setError('')
     let stream: MediaStream
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }) } catch { setError('اسمح للمايك من إعدادات المتصفح وجرب تاني.'); return }
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: ROOM }) } catch { setError('اسمح للمايك من إعدادات المتصفح وجرب تاني.'); return }
     try { recorder.current = new MeetingRecorder(stream) } catch { stream.getTracks().forEach((t) => t.stop()); setError('المتصفح ده مش بيسجّل صوت.'); return }
     setTranscript('')
     setParts([])
@@ -288,9 +293,9 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     setStep('review')
   }
 
-  const go = async () => {
+  const go = async (again = false) => {
     setError('')
-    const text = transcript.trim()
+    const text = again ? '' : transcript.trim()
     // a recording already written down (or an older draft that has its text) isn't sent again
     const audio = mode === 'upload' ? (file ? [file] : []) : mode === 'live' && text.length < 20 ? parts : []
     if (mode === 'upload' && !file) { setError('اختار ملف التسجيل الأول.'); return }
@@ -383,6 +388,8 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
               </label>
             )}
 
+            {mode !== 'text' && <ListenCard busy={recording || step === 'working'} />}
+
             {mode === 'live' && (
               <div className="card rec-card">
                 <button className={`rec-btn ${recording ? 'on' : ''}`} onClick={recording ? stopRec : startRec} disabled={step === 'working' || (!recording && mustTell)} aria-label={recording ? 'وقّف التسجيل' : 'ابدأ التسجيل'}>
@@ -395,6 +402,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
                 {transcript && !recording && (
                   <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={transcript} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
                 )}
+                {transcript && !recording && parts.length > 0 && <button className="btn sm" onClick={() => go(true)} disabled={step === 'working' || mustTell}><Icon name="mic" size={16} /> اسمع التسجيل من الأول تاني</button>}
               </div>
             )}
 
@@ -412,11 +420,11 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
             )}
 
             {error && <div className="card tone-late" role="alert" style={{ fontSize: 14 }}>{error}</div>}
-            <div className="muted" style={{ fontSize: 12 }}>عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت مشفّر لخدمة Cloudflare. سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. التسجيل مش بيتحفظ في مدار بعد حفظ المحضر.</div>
+            <div className="muted" style={{ fontSize: 12 }}>{here ? 'الصوت بيتحوّل لكلام على الكمبيوتر ده ومش بيخرج منه. وعشان يطلع المحضر، الكلام المكتوب بيتبعت مشفّر لخدمة Cloudflare.' : 'عشان يطلع المحضر، كلام الاجتماع أو تسجيله بيتبعت مشفّر لخدمة Cloudflare.'} سياستهم إنه مش بيتستخدم في تدريب، ومش بيتحفظ عندهم بعد ما الطلب يخلص. التسجيل مش بيتحفظ في مدار بعد حفظ المحضر.</div>
 
             <div className="row wrap" style={{ justifyContent: 'flex-end', gap: 8 }}>
               {error && step === 'capture' && <button className="btn ghost" onClick={() => fill({})}>كمّل يدوي</button>}
-              <button className="btn primary" onClick={go} disabled={recording || step === 'working' || mustTell}>
+              <button className="btn primary" onClick={() => go()} disabled={recording || step === 'working' || mustTell}>
                 <Icon name="sparkle" size={18} /> {step === 'working' ? (progress ? `بحوّل الكلام لنص… ${progress}%` : 'بكتب المحضر…') : 'طلّع المحضر والمهام'}
               </button>
             </div>

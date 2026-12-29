@@ -6,7 +6,7 @@ import { viteSingleFile } from 'vite-plugin-singlefile'
 const assetList = (): Plugin => ({
   name: 'asset-list',
   generateBundle(_, bundle) {
-    const files = Object.keys(bundle).filter((f) => /\.(js|css|woff2?)$/.test(f)).map((f) => './' + f)
+    const files = Object.keys(bundle).filter((f) => /\.(js|css|woff2?|onnx)$/.test(f)).map((f) => './' + f)
     this.emitFile({ type: 'asset', fileName: 'assets.json', source: JSON.stringify(files) })
   },
 })
@@ -16,5 +16,7 @@ const assetList = (): Plugin => ({
 export default defineConfig(({ mode }) => ({
   base: './',
   plugins: [react(), ...(mode === 'preview' ? [viteSingleFile()] : [assetList()])],
-  build: mode === 'preview' ? { outDir: 'dist-preview', copyPublicDir: false } : {},
+  build: mode === 'preview' ? { outDir: 'dist-preview', copyPublicDir: false } : { rollupOptions: { input: ['index.html', 'listen.html'] } },
+  assetsInclude: ['**/*.onnx'],
+  worker: { format: 'es' },
 }))

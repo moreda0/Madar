@@ -1,4 +1,5 @@
-import { toPieces } from './audio'
+import { toPieces, toSound } from './audio'
+import { canListenHere, listenHere } from './listen'
 import { createClient, type RealtimeChannel, type SupabaseClient } from '@supabase/supabase-js'
 import { create } from 'zustand'
 import { useChat } from './chat'
@@ -884,8 +885,22 @@ export async function transcribeMeeting(parts: File[], context: unknown, onStep?
     return known.get(key)!
   }
   const out: string[] = []
+  const here = await canListenHere()
   for (const [n, part] of parts.entries()) {
     onStep?.(n, parts.length)
+    // on this computer when it can: more accurate, and the sound stays here. A failure is said, never sent online instead
+    if (here) {
+      const known = heard.get(part) ?? new Map<string, string>()
+      heard.set(part, known)
+      if (!known.has('here')) {
+        let sound: Float32Array
+        try { sound = await toSound(part) } catch { throw new MeetingError('bad-audio', MEETING_ERRORS['bad-audio']) }
+        try { known.set('here', await listenHere(sound, (share) => onStep?.(n + share, parts.length))) }
+        catch (e) { console.error('listening here failed', e); throw new MeetingError('listen', MEETING_ERRORS.listen) }
+      }
+      out.push(known.get('here')!)
+      continue
+    }
     if (part.size <= SEND_AS_IS) {
       try { out.push(await hear(part, 'all', () => part)); continue } catch (e) { if (!(e instanceof MeetingError && e.code === 'bad-audio')) throw e }
     }
@@ -911,6 +926,7 @@ export const tasksFromSpeech = async (transcript: string, context: unknown): Pro
 }
 
 const MEETING_ERRORS: Record<string, string> = {
+  listen: 'الكمبيوتر مقدرش يحوّل الصوت لكلام. اقفل البرامج التقيلة وجرب تاني، أو دوس «شيله» فوق عشان يرجع يتحوّل أونلاين.',
   missing: 'خدمة الاجتماعات لسه مش متركبة على السيرفر.',
   'api-key': 'تلخيص الاجتماعات محتاج مفتاح Cloudflare المجاني على السيرفر.',
   'bad-api-key': 'مفتاح Cloudflare اللي على السيرفر مش شغال. راجع CLOUDFLARE_ACCOUNT_ID و CLOUDFLARE_API_TOKEN في Supabase.',

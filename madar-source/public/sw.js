@@ -1,12 +1,12 @@
 // مدار service worker: app shell cache so it opens offline, push notifications, notification clicks.
-const CACHE = 'madar-v52'
+const CACHE = 'madar-v53'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
     const c = await caches.open(CACHE)
     // every page's code, so screens never opened before work offline too (written by the build)
     const built = await fetch('./assets.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => [])
-    const files = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', ...['zaghrouta', 'wedding', 'chicken'].map((n) => `./sounds/lib/${n}.mp3`), ...built]
+    const files = ['./', './index.html', './manifest.webmanifest', './listen.html', './icons/icon-192.png', ...['zaghrouta', 'wedding', 'chicken'].map((n) => `./sounds/lib/${n}.mp3`), ...built]
     // one missing file must not stop the app from installing (and notifications with it)
     // past the browser's own cache: right after an update it still holds the old page, whose code is gone
     await Promise.allSettled(files.map((f) => c.add(new Request(f, { cache: 'no-cache' }))))
@@ -15,7 +15,7 @@ self.addEventListener('install', (e) => {
 })
 
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k)))))
+  e.waitUntil(caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE && k !== 'madar-listen').map((k) => caches.delete(k)))))
   self.clients.claim()
 })
 
@@ -23,6 +23,15 @@ self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET') return
   const url = new URL(req.url)
+  // the hidden frame that writes speech down on the device: this header lets it use several processor cores
+  if (url.origin === location.origin && url.pathname.endsWith('/listen.html')) {
+    e.respondWith(caches.match('./listen.html').then((hit) => hit || fetch(req)).then((r) => {
+      const h = new Headers(r.headers)
+      h.set('Document-Isolation-Policy', 'isolate-and-credentialless')
+      return new Response(r.body, { status: r.status, headers: h })
+    }))
+    return
+  }
   // pages: network first (and past the browser's own cache) so updates land, cache as fallback
   if (req.mode === 'navigate') {
     e.respondWith(fetch(req, { cache: 'no-cache' }).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return r }).catch(() => caches.match('./index.html')))
