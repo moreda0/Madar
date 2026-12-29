@@ -1,5 +1,5 @@
 // مدار service worker: app shell cache so it opens offline, push notifications, notification clicks.
-const CACHE = 'madar-v51'
+const CACHE = 'madar-v52'
 
 self.addEventListener('install', (e) => {
   e.waitUntil((async () => {
@@ -8,7 +8,8 @@ self.addEventListener('install', (e) => {
     const built = await fetch('./assets.json', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : [])).catch(() => [])
     const files = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', ...['zaghrouta', 'wedding', 'chicken'].map((n) => `./sounds/lib/${n}.mp3`), ...built]
     // one missing file must not stop the app from installing (and notifications with it)
-    await Promise.allSettled(files.map((f) => c.add(f)))
+    // past the browser's own cache: right after an update it still holds the old page, whose code is gone
+    await Promise.allSettled(files.map((f) => c.add(new Request(f, { cache: 'no-cache' }))))
     await self.skipWaiting()
   })())
 })
@@ -22,9 +23,9 @@ self.addEventListener('fetch', (e) => {
   const req = e.request
   if (req.method !== 'GET') return
   const url = new URL(req.url)
-  // pages: network first so updates land, cache as fallback
+  // pages: network first (and past the browser's own cache) so updates land, cache as fallback
   if (req.mode === 'navigate') {
-    e.respondWith(fetch(req).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return r }).catch(() => caches.match('./index.html')))
+    e.respondWith(fetch(req, { cache: 'no-cache' }).then((r) => { const copy = r.clone(); caches.open(CACHE).then((c) => c.put('./index.html', copy)); return r }).catch(() => caches.match('./index.html')))
     return
   }
   // same-origin assets and fonts: cache first
