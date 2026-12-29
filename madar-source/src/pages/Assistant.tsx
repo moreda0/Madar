@@ -97,7 +97,8 @@ export function Assistant() {
     }
     if (a.type === 'set_status') {
       if (!(await moveTask(a.taskId, a.status, me))) return
-      toast({ title: a.status === 'done' ? 'برافو! اتعلمت خلصت' : `بقت ${STATUS_LABEL[a.status]}`, tone: 'ok' })
+      const got = useStore.getState().tasks.find((t) => t.id === a.taskId)?.status ?? a.status // given work is only handed in
+      toast({ title: a.status === 'done' && got === 'review' ? 'اتسلمت، ومستنية المراجعة والاستلام' : a.status === 'done' ? 'برافو! اتعلمت خلصت' : `بقت ${STATUS_LABEL[a.status]}`, tone: 'ok' })
     }
     patch(m.id, { done: [...(m.done ?? []), i] })
   }

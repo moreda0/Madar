@@ -1,5 +1,6 @@
 import { useMemo } from 'react'
 import { useStore, useUI } from './store'
+import { reviews } from './review'
 import type { Company, ID, Membership, OrgUnit, Role, Task, User } from './types'
 
 /** All unit ids under (and including) the given unit */
@@ -45,7 +46,7 @@ export function canSeeTask(
   const role = roleIn(s.memberships, userId, t.companyId)
   if (!role) return false
   if (seesAll(role)) return true
-  if (t.assigneeId === userId || t.creatorId === userId || stepOwners(t).includes(userId)) return true
+  if (t.assigneeId === userId || t.creatorId === userId || stepOwners(t).includes(userId) || reviews(s, userId, t)) return true
   if (role === 'manager') {
     const mine = managedUnits(s.units, s.memberships, userId, t.companyId)
     if (t.unitId && mine.has(t.unitId)) return true

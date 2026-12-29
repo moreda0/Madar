@@ -257,7 +257,7 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
       </div>
       <div className="tbl-wrap">
         <table className="tbl">
-          <thead><tr><th>الاسم</th>{isOwner && <th>الشركة</th>}{isAdmin && <th>النوع</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
+          <thead><tr><th>الاسم</th>{isOwner && <th>الشركة</th>}{isOwner && <th>المراجع</th>}{isAdmin && <th>النوع</th>}{isAdmin && <th>الإيميل (للدخول)</th>}{access && <th>الدخول</th>}<th>واتساب</th><th>المسمى</th><th>الصلاحية</th><th>تابع لـ</th><th>مهام مفتوحة</th>{isAdmin && <th><span className="sr-only">إجراءات</span></th>}</tr></thead>
           <tbody>
             {memberships.map((m) => {
               const u = users[m.userId]
@@ -266,6 +266,14 @@ function Team({ company, isAdmin }: { company: Company; isAdmin: boolean }) {
                 <tr key={m.userId}>
                   <td><span className="row" style={{ gap: 8 }}><Avatar user={u} size="sm" />{isAdmin && u ? <NameInput user={u} /> : u?.name}{m.userId === me && <span className="muted"> (أنا)</span>}</span></td>
                   {isOwner && <td><CompanyPick user={u} company={company} companies={companies} theirs={everyone.filter((x) => x.userId === m.userId).map((x) => x.companyId)} fixed={m.userId === me} onPick={(to) => setMoving({ user: u, to })} /></td>}
+                  {isOwner && (
+                    <td>{m.userId === me ? '—' : (
+                      <select className="select" style={{ minHeight: 36, minWidth: 150, padding: '6px 10px' }} value={memberships.some((x) => x.userId === m.reviewerId) ? m.reviewerId : ''} onChange={(e) => upsert({ ...m, reviewerId: e.target.value || undefined })} title="بيراجع شغله قبل ما يوصلك تستلمه" aria-label={`مراجع ${u?.name}`}>
+                        <option value="">من غير مراجع</option>
+                        {memberships.filter((x) => x.userId !== m.userId && x.userId !== me).map((x) => <option key={x.userId} value={x.userId}>{users[x.userId]?.name}</option>)}
+                      </select>
+                    )}</td>
+                  )}
                   {isAdmin && (
                     <td><select className="select" style={{ minHeight: 36, minWidth: 90, padding: '6px 10px' }} value={u?.gender ?? 'm'} onChange={(e) => updateUser(m.userId, { gender: e.target.value as 'f' | 'm' })} aria-label={`نوع ${u?.name}`}>
                       <option value="m">ذكر</option>

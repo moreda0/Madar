@@ -54,7 +54,7 @@ export function taskMessage(task: Task, to: User | undefined, company?: Company)
 /** One message with everything still open on someone's plate, earliest deadline first */
 export function openTasksMessage(to: User | undefined, tasks: Task[], company?: Company): string {
   const open = tasks
-    .filter((t) => t.status !== 'done')
+    .filter((t) => t.status !== 'done' && t.status !== 'review')
     .sort((a, b) => (a.dueAt ?? '9').localeCompare(b.dueAt ?? '9'))
   if (!open.length) return `أهلاً ${firstName(to)} 👋\nمفيش عندك مهام مفتوحة على مدار دلوقتي. شغل عظيم 👏`
   const lines = [`أهلاً ${firstName(to)} 👋`, `دي مهامك المفتوحة على مدار${company ? ` (${company.short})` : ''}:`, '']

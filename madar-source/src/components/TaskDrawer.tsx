@@ -1,10 +1,15 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { canEditTask, canSeeTask, canWorkOn, roleIn, stepOwners, teamOf, useCompanyMap, useUserMap } from '../lib/access'
 import { dueLabel, fmtDay, fmtTime, PRIORITY_COLOR, PRIORITY_LABEL, REMIND_OPTIONS, STATUS_LABEL, STATUS_ORDER, uid, UNIT_LABEL } from '../lib/utils'
 import { Avatar, CompanyTag, Overlay, Stars } from './ui'
 import { canChangeStep, canTickStep } from '../lib/steps'
+import { needsReceipt, reviews } from '../lib/review'
+import { useIsOwner } from '../lib/sync'
+import { ReviewSteps } from './Review'
+import { seenList, workersOf } from '../lib/receipts'
+import { PostponeCard } from './Postpone'
 import { TaskEditor } from './TaskForm'
 import { Icon } from './Icon'
 import { TaskFiles } from './TaskFiles'
@@ -30,14 +35,21 @@ export function TaskDrawer() {
   const [comment, setComment] = useState('')
   const [newSub, setNewSub] = useState('')
   const nav = useNavigate()
+  const isOwner = useIsOwner()
   const meeting = useStore((s) => s.meetings.find((m) => m.id === task?.meetingId))
+
+  const receipts = useStore((s) => s.receipts)
+  const seeTask = useStore((s) => s.seeTask)
+  useEffect(() => { if (task) seeTask(task.id, me) }, [task, me, seeTask])
 
   if (!id || !task || !canSeeTask({ units, memberships }, me, task)) return null
 
   const role = roleIn(memberships, me, task.companyId)
   const canEdit = canEditTask({ units, memberships }, me, task)
   const canWork = canWorkOn({ units, memberships }, me, task)
-  const canTalk = canWork || stepOwners(task).includes(me)
+  const canTalk = canWork || stepOwners(task).includes(me) || reviews({ memberships }, me, task)
+  const given = needsReceipt(task) // finished only when the owner receives it
+  const closed = given && !isOwner && !!task.receivedBy
   const canDelete = role === 'admin' || task.creatorId === me
   // the stars feed the score, so they belong to whoever leads this person
   const canRate = task.assigneeId !== me && (role === 'admin' || teamOf({ units, memberships }, me, task.companyId).some((m) => m.userId === task.assigneeId))
@@ -46,6 +58,9 @@ export function TaskDrawer() {
   const subDone = task.subtasks.filter((s) => s.done).length
   const company = companies[task.companyId]
   const assignee = users[task.assigneeId ?? '']
+
+  const seen = seenList({ units, memberships, receipts }, me, task)
+  const watched = task.creatorId !== me && workersOf(task).includes(me)
 
   if (editing)
     return (
@@ -89,13 +104,15 @@ export function TaskDrawer() {
         </div>
 
         <div className="seg" role="group" aria-label="الحالة" style={{ alignSelf: 'flex-start', flexWrap: 'wrap' }}>
-          {STATUS_ORDER.map((s) => (
-            <button key={s} className={task.status === s ? 'on' : ''} aria-pressed={task.status === s} disabled={!canWork} onClick={() => moveTask(task.id, s, me)}>
+          {STATUS_ORDER.filter((s) => !given || isOwner || s !== 'done' || task.status === 'done').map((s) => (
+            <button key={s} className={task.status === s ? 'on' : ''} aria-pressed={task.status === s} disabled={!canWork || closed} onClick={() => moveTask(task.id, s, me)}>
               {s === 'done' && <Icon name="check" size={14} />}
-              {STATUS_LABEL[s]}
+              {given && s === 'review' ? 'خلصت وسلّمتها' : given && s === 'done' ? 'اتستلمت' : STATUS_LABEL[s]}
             </button>
           ))}
         </div>
+
+        {given && <ReviewSteps task={task} />}
 
         <div className="grid grid-2" style={{ gap: 10 }}>
           <Info label="المسؤول">
@@ -103,15 +120,28 @@ export function TaskDrawer() {
           </Info>
           <Info label="الميعاد">
             {task.dueAt ? (
-              <span className={`tone-${task.status === 'done' ? 'muted' : due.tone}`}>{fmtDay(task.dueAt)} · <span className="num">{fmtTime(task.dueAt)}</span></span>
+              <span className={`tone-${task.status === 'done' || (given && task.status === 'review') ? 'muted' : due.tone}`}>{fmtDay(task.dueAt)} · <span className="num">{fmtTime(task.dueAt)}</span></span>
             ) : 'بدون ميعاد'}
           </Info>
           <Info label="تذكير قبل الميعاد">{REMIND_OPTIONS.find((o) => o.v === task.remindBefore)?.label ?? `قبلها بـ ${task.remindBefore} دقيقة`}</Info>
           <Info label="تابعة لـ">{unit ? `${UNIT_LABEL[unit.type]}: ${unit.name}` : 'الشركة كلها'}</Info>
           <Info label={task.peer ? 'طلبها' : 'أنشأها'}>{users[task.creatorId]?.name ?? '—'}</Info>
-          {task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}
-          {task.completedAt && <Info label="خلصت">{fmtDay(task.completedAt)} · <span className="num">{fmtTime(task.completedAt)}</span></Info>}
+          {!given && task.submittedAt && <Info label="اتسلمت للمراجعة">{fmtDay(task.submittedAt)} · <span className="num">{fmtTime(task.submittedAt)}</span></Info>}
+          {!given && task.completedAt && <Info label="خلصت">{fmtDay(task.completedAt)} · <span className="num">{fmtTime(task.completedAt)}</span></Info>}
         </div>
+
+        {seen.length > 0 && (
+          <div className="stack seen" style={{ gap: 6 }}>
+            {seen.map((x) => (
+              <div key={x.userId} className="row" style={{ gap: 8, fontSize: 14, color: x.at ? 'var(--green-2)' : 'var(--muted)' }}>
+                <Icon name="eye" size={17} />
+                <span>{x.at ? <>اتشافت: {users[x.userId]?.name} · {fmtDay(x.at)} · <span className="num">{fmtTime(x.at)}</span></> : `لسه ما اتشافتش: ${users[x.userId]?.name ?? ''}`}</span>
+              </div>
+            ))}
+          </div>
+        )}
+        {watched && <div className="muted row" style={{ gap: 8, fontSize: 13 }}><Icon name="eye" size={16} />{`وقت ما فتحت المهمة بيظهر لـ ${users[task.creatorId]?.name ?? 'اللي طلبها'} ولمديرينك`}</div>}
+        <PostponeCard key={task.id} task={task} />
 
         {assignee && assignee.id !== me && (
           waNumber(assignee.phone) ? (

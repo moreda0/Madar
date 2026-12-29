@@ -5,7 +5,9 @@ import { useChat } from './chat'
 import { merge3, same } from './merge'
 import { kvDel, kvGet, kvSet, saver } from './storage'
 import { emptyData, useStore, useUI, type Data, type State } from './store'
+import { owner } from './review'
 import type { User } from './types'
+import type { SaidTask } from './voice'
 import { initialsOf, uid } from './utils'
 
 /**
@@ -19,7 +21,7 @@ import { initialsOf, uid } from './utils'
  * back to what the server has. Changes from other devices arrive over realtime.
  */
 
-export const COLLECTIONS = ['users', 'companies', 'units', 'memberships', 'tasks', 'notifications', 'attendance', 'kpis', 'ratings', 'reviews', 'promotions', 'meetings', 'leaves'] as const
+export const COLLECTIONS = ['users', 'companies', 'units', 'memberships', 'tasks', 'notifications', 'attendance', 'kpis', 'ratings', 'reviews', 'promotions', 'meetings', 'leaves', 'posts', 'receipts'] as const
 type Kind = (typeof COLLECTIONS)[number]
 type Item = Record<string, unknown>
 interface Row { kind: Kind; id: string; data: Item; deleted: boolean; updated_at?: string }
@@ -74,6 +76,7 @@ const setStatus = (p: Partial<SyncState>) => useSync.setState(p)
 export const isOwnerRole = (role?: string) => role === 'owner' || role === 'owner-new'
 /** Madar's settings are the owner's alone (or whoever is on this device, without a server) */
 export const useIsOwner = () => useSync((s) => s.status === 'off' || isOwnerRole(s.role))
+owner.isHere = () => { const s = useSync.getState(); return s.status === 'off' || isOwnerRole(s.role) }
 /** signed in, but not let into the workspace (yet) */
 export const isBlocked = (role?: string) => role === 'not-invited' || needsCode(role)
 export const needsCode = (role?: string) => role === 'needs-code' || role === 'bad-code' || role === 'locked'
@@ -687,6 +690,10 @@ const REFUSED: Record<string, string> = {
   'not-in-company': 'الشخص ده مش في الشركة دي',
   'needs-photo': 'المهمة دي لازم يترفع عليها صورة من اللي بينفذها قبل ما تتسلم',
   'bad-time': 'الوقت ده مش مظبوط، راجعه',
+  'postpone-late': 'الميعاد فات قبل ما التأجيل يوصل، فالمهمة فضلت على ميعادها',
+  'postpone-limit': 'أجّلت المهمة دي مرتين، وده الحد الأقصى',
+  'postpone-reason': 'لازم تكتب سبب التأجيل',
+  'postpone-changed': 'ميعاد المهمة اتغيّر في نفس الوقت، راجعها وجرب تاني',
 }
 
 /** Put back the server's version of what it refused, and say why */
@@ -701,7 +708,7 @@ async function undoRefused(rows: { kind: Kind; id: string; reason: string }[]) {
   }
   for (const r of back) versions.delete(rowKey(r))
   applyRemote(back)
-  const shown = rows.filter((r) => r.kind !== 'notifications')
+  const shown = rows.filter((r) => r.kind !== 'notifications' && r.kind !== 'receipts')
   if (shown.length) useUI.getState().toast({ title: 'فيه تعديل متحفظش', body: (REFUSED[shown[0].reason] && (REFUSED[shown[0].reason])) ?? 'السيرفر مقبلش التعديل، فرجعناه زي ما كان', tone: 'warn' })
 }
 
@@ -837,7 +844,7 @@ export interface MeetingDraft {
   tasks: { title: string; description: string; assigneeId: string | null; dueAt: string | null; priority: string }[]
 }
 
-class MeetingError extends Error {
+export class MeetingError extends Error {
   code: string
   constructor(code: string, message: string) { super(message); this.code = code }
 }
@@ -846,7 +853,7 @@ async function callMeetings(body: FormData | object) {
   const c = getClient()
   const st = useSync.getState()
   if (!c || !st.email || isBlocked(st.role)) throw new Error('لازم المزامنة أونلاين تكون شغالة ومتسجل دخول.')
-  if (!navigator.onLine) throw new Error('مفيش نت دلوقتي. الاجتماع متسجل عندك، جرب تاني لما النت يرجع.')
+  if (!navigator.onLine) throw new MeetingError('offline', 'مفيش نت دلوقتي. الاجتماع متسجل عندك، جرب تاني لما النت يرجع.')
   const { data, error } = await c.functions.invoke('madar-meetings', { body })
   if (error) {
     const res = (error as { context?: Response }).context
@@ -883,19 +890,25 @@ export async function transcribeMeeting(parts: File[], context: unknown, onStep?
       try { out.push(await hear(part, 'all', () => part)); continue } catch (e) { if (!(e instanceof MeetingError && e.code === 'bad-audio')) throw e }
     }
     let pieces: (() => Blob)[]
-    try { pieces = await toPieces(part) } catch { throw new Error((MEETING_ERRORS['bad-audio'])) }
+    try { pieces = await toPieces(part) } catch { throw new MeetingError('bad-audio', MEETING_ERRORS['bad-audio']) }
     for (const [i, piece] of pieces.entries()) {
       onStep?.(n + i / pieces.length, parts.length)
       out.push(await hear(part, String(i), piece))
     }
   }
   const text = out.map((x) => x.trim()).filter(Boolean).join('\n')
-  if (!text) throw new Error((MEETING_ERRORS['empty-audio']))
+  if (!text) throw new MeetingError('empty-audio', MEETING_ERRORS['empty-audio'])
   return text
 }
 
 /** Text -> minutes + proposed tasks. Throws an Arabic message the page can show. */
 export const processMeeting = async (transcript: string, context: unknown): Promise<MeetingDraft> => await callMeetings({ transcript, context }) as MeetingDraft
+
+/** What someone said -> the tasks in it, for review (components/VoiceTasks.tsx). Same function, another question */
+export const tasksFromSpeech = async (transcript: string, context: unknown): Promise<SaidTask[]> => {
+  const d = await callMeetings({ transcript, context, only: 'tasks' }) as { tasks?: SaidTask[] }
+  return Array.isArray(d?.tasks) ? d.tasks : []
+}
 
 const MEETING_ERRORS: Record<string, string> = {
   missing: 'خدمة الاجتماعات لسه مش متركبة على السيرفر.',

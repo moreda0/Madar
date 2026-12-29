@@ -39,6 +39,8 @@ const PATHS: Record<string, string> = {
   trophy: 'M8 4h8v5a4 4 0 0 1-8 0zM8 6H4v1a4 4 0 0 0 4 4M16 6h4v1a4 4 0 0 1-4 4M12 13v4M8 21h8M9 17h6v4H9z',
   target: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2z',
   review: 'M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h5',
+  eye: 'M2 12s3.6-6.5 10-6.5S22 12 22 12s-3.6 6.5-10 6.5S2 12 2 12zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z',
+  megaphone: 'M4 10v4h3l9 4.5v-13L7 10zM8 14.5V20h3v-4M19 9.5a4 4 0 0 1 0 5',
   install: 'M12 3v12M7 10l5 5 5-5M5 21h14',
 }
 

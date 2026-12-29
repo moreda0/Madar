@@ -24,6 +24,7 @@ type NagLeave = Rec
 type DayTask = Rec
 type DayCompany = Rec
 type DayLeave = Rec
+type DayMember = Rec
 type DayUser = Rec
 
 // the repeating reminder, copied word for word from src/lib/nag.ts (a test checks)
@@ -113,7 +114,7 @@ const tasksWord = (n: number) => (n === 1 ? 'مهمة واحدة' : n === 2 ? '�
 const upTo3 = (list: string[]) => list.slice(0, 3).join('، ') + (list.length > 3 ? `، و${list.length - 3} كمان` : '')
 
 /** the summary of one company's day, or nothing when there was no work to speak of */
-export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompany, { from, to }: { from: number; to: number }): { title: string; body: string } | null {
+export function dailyText(d: { tasks: DayTask[]; users: DayUser[]; memberships?: DayMember[] }, c: DayCompany, { from, to }: { from: number; to: number }): { title: string; body: string } | null {
   const tasks = d.tasks.filter((t) => t.companyId === c.id)
   // two words of the name, or more when someone else shares them
   const nameOf = (id?: string) => {
@@ -129,7 +130,14 @@ export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompa
     const at = Date.parse((t.status === 'done' || t.status === 'review' ? t.submittedAt ?? t.completedAt : undefined) ?? '')
     return at >= from && at < to
   })
-  const waiting = done.filter((t) => t.status === 'review').length
+  // everything handed in and not closed yet, from any day: with its reviewer, or waiting for the owner to receive it
+  const pending = { review: 0, receive: 0 }
+  for (const t of tasks) {
+    if (t.status !== 'review' || !t.assigneeId || t.assigneeId === t.creatorId || t.peer) continue
+    const people = (d.memberships ?? []).filter((m) => m.companyId === c.id)
+    const reviewer = people.find((m) => m.userId === t.assigneeId)?.reviewerId
+    pending[!t.reviewedAt && reviewer && reviewer !== t.assigneeId && people.some((m) => m.userId === reviewer) ? 'review' : 'receive']++
+  }
   const doneBy = new Map<string, number>()
   for (const t of done) doneBy.set(nameOf(t.assigneeId), (doneBy.get(nameOf(t.assigneeId)) ?? 0) + 1)
 
@@ -152,7 +160,7 @@ export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompa
       load.set(userId, l)
     }
   }
-  if (!done.length && !load.size && !late.length) return null
+  if (!done.length && !load.size && !late.length && !pending.review && !pending.receive) return null
   late.sort((a, b) => Date.parse(a.dueAt) - Date.parse(b.dueAt))
   const busy = [...load].filter(([, l]) => l.open >= BUSY_OPEN || l.late >= BUSY_LATE).sort(([, a], [, b]) => b.open + b.late - a.open - a.late)
 
@@ -160,10 +168,12 @@ export function dailyText(d: { tasks: DayTask[]; users: DayUser[] }, c: DayCompa
     title: `ملخص النهارده في ${c.short || c.name}`,
     body: [
       done.length
-        ? `خلص ${tasksWord(done.length)}: ${upTo3([...doneBy].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} (${n})`))}${waiting ? `. مستني مراجعة: ${waiting}` : ''}`
+        ? `خلص ${tasksWord(done.length)}: ${upTo3([...doneBy].sort((a, b) => b[1] - a[1]).map(([name, n]) => `${name} (${n})`))}`
         : 'خلص: مفيش مهام خلصت',
       late.length ? `متأخر ${tasksWord(late.length)}: ${upTo3(late.map((t) => `${t.title} (${nameOf(t.userId)})`))}` : 'متأخر: مفيش',
       busy.length ? `عليه ضغط: ${upTo3(busy.map(([id, l]) => `${nameOf(id)} (${l.open} مفتوحة${l.late ? `، ${l.late} متأخرة` : ''})`))}` : 'عليه ضغط: محدش',
+      ...(pending.receive ? [`مستني استلامك: ${tasksWord(pending.receive)}`] : []),
+      ...(pending.review ? [`عند المراجعين: ${tasksWord(pending.review)}`] : []),
     ].join('\n'),
   }
 }
@@ -203,7 +213,7 @@ async function vapid() {
 }
 
 async function tick() {
-  const [users, tasks, notifications, companies, leaves] = await Promise.all([load('users'), load('tasks'), load('notifications', true), load('companies'), load('leaves')])
+  const [users, tasks, notifications, companies, leaves, memberships] = await Promise.all([load('users'), load('tasks'), load('notifications', true), load('companies'), load('leaves'), load('memberships')])
   const now = Date.now()
   const have = new Set(notifications.map((n) => n.id))
   const fired: Rec[] = []
@@ -211,7 +221,7 @@ async function tick() {
 
   // the same reminders the app fires, with the same ids, so the app and the server never double up
   for (const t of tasks) {
-    if (t.status === 'done') continue
+    if (t.status === 'done' || t.status === 'review') continue // handed in: the wait isn't the employee's
     for (const x of stepDues(t)) {
       if (!x.dueAt) continue
       const due = new Date(x.dueAt).getTime()
@@ -237,7 +247,7 @@ async function tick() {
     const boss = owner?.email && users.find((u) => u.email?.trim().toLowerCase() === owner.email.toLowerCase())
     for (const { c, day } of ended) {
       const id = `day:${c.id}:${new Date(day!.to).toISOString().slice(0, 10)}`
-      const text = boss && !have.has(id) && dailyText({ tasks, users } as any, c, day!)
+      const text = boss && !have.has(id) && dailyText({ tasks, users, memberships } as any, c, day!)
       if (text) add({ id, userId: boss.id, companyId: c.id, kind: 'system', ...text })
     }
   }

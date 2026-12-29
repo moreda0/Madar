@@ -116,7 +116,9 @@ select t.as('emp'), t.ok('photo: nor one from whoever asked', t.edit('tasks', 't
 reset role; insert into task_files (task_id, company_id, name, mime, size, uploaded_by, odoo_id) values ('tf', 'c1', 'd.jpg', 'image/jpeg', 5, 'u4', 4); set role authenticated;
 select t.as('emp'), t.ok('photo: handed in with one', t.edit('tasks', 'tf', '{"status":"review"}') = 'ok');
 select t.ok('photo: and it stays', t.files('tf') = 'true true a.pdf:true,b.pdf:false,c.jpg:false,d.jpg:false');
-select t.as('admin'), t.ok('photo: closed', t.edit('tasks', 'tf', '{"status":"done"}') = 'ok');
+select t.as('owner'), t.ok('photo: sent back and handed in again', t.edit('tasks', 'tf', '{"status":"doing"}') = 'ok');
+select t.as('emp'), t.ok('photo: done only hands it in', t.edit('tasks', 'tf', '{"status":"done"}') = 'ok' and t.get('tasks', 'tf') ->> 'status' = 'review');
+select t.as('owner'), t.ok('photo: received', t.edit('tasks', 'tf', '{"status":"done"}') = 'ok' and t.get('tasks', 'tf') @> '{"status":"done","receivedBy":"u1"}');
 select t.as('owner'), t.edit('tasks', 'tg', '{"needsPhoto":true}') \g /dev/null
 select t.ok('photo: not asked where there is no Odoo', t.edit('tasks', 'tg', '{"status":"done"}') = 'ok'), t.ok('photo: companies', file_companies() = '{c1}');
 select t.as('other'), t.ok('photo: only my companies', file_companies() = '{}');
@@ -164,7 +166,7 @@ select t.ok('no codes for employees', (select count(*) from team_access()) = 0),
 select t.ok('assignee moves', t.edit('tasks', 't1', '{"status":"doing"}') = 'ok'), t.ok('assignee can''t move the deadline', t.edit('tasks', 't1', '{"dueAt":"2030-01-01T00:00:00Z"}') = 'forbidden');
 select t.ok('assignee can''t delete', t.push('tasks', 't1', t.get('tasks', 't1'), null, true) = 'forbidden');
 select t.ok('comment as someone else', t.edit('tasks', 't1', '{"comments":[{"id":"c0","userId":"u2","text":"ok"}]}') = 'forbidden');
-select t.ok('done time not in the past', t.edit('tasks', 't1', '{"status":"done","completedAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.get('tasks', 't1') ->> 'completedAt')::timestamptz > now() - interval '25 hours');
+select t.ok('done time not in the past', t.edit('tasks', 't1', '{"status":"done","completedAt":"2020-01-01T00:00:00Z"}') = 'ok' and (t.get('tasks', 't1') ->> 'submittedAt')::timestamptz > now() - interval '25 hours');
 select t.ok('own task', t.push('tasks', 't4', '{"id":"t4","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u4","status":"todo"}') = 'ok');
 select t.ok('ask a colleague', t.push('tasks', 't5', '{"id":"t5","companyId":"c1","title":"D","creatorId":"u4","assigneeId":"u5","status":"todo","comments":[]}') = 'ok' and t.sees('tasks') = 't1,t4,t5');
 select t.ok('it stays out of the score', t.get('tasks', 't5') -> 'peer' = 'true' and t.edit('tasks', 't5', '{"peer":false}') = 'ok' and t.get('tasks', 't5') -> 'peer' = 'true');
@@ -224,6 +226,35 @@ select t.as('emp'), t.ok('and the task''s maker can''t touch it', t.edit_step('s
 select t.as('lead'), t.push('tasks', 'st', t.get('tasks', 'st'), null, true) \g /dev/null
 select t.as('emp'), t.push('tasks', 'sp', t.get('tasks', 'sp'), null, true) \g /dev/null
 select t.push('notifications', n.id, n.data, null, true) from records n where n.kind = 'notifications' and n.data ->> 'taskId' in ('st', 'sp') \g /dev/null
+
+-- putting a deadline off. u4 does the work, u2 gave it
+create function pg_temp.off(rid text, days numeric, why text default 'waiting for the supplier', at_ text default null) returns text language sql as $$
+  select t.edit('tasks', rid, jsonb_build_object('dueAt', x.due, 'agreedDue', '2020-01-01T00:00:00Z', 'postpones', coalesce(d -> 'postpones', '[]') || jsonb_build_array(jsonb_build_object(
+    'id', gen_random_uuid(), 'by', 'u5', 'at', '2020-01-01T00:00:00Z', 'okBy', 'u4', 'from', coalesce(at_, d ->> 'dueAt'), 'to', x.due, 'reason', why))))
+  from (select t.get('tasks', rid) d) g, lateral (select to_char(((d ->> 'dueAt')::timestamptz + make_interval(secs => days * 86400)) at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') due) x $$;
+create temp table d0 as select to_char(date_trunc('minute', now() + interval '1 day') at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') due;
+select t.as('admin'), t.ok('task to put off', t.push('tasks', 'po', '{"id":"po","companyId":"c1","title":"P","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[],"comments":[],"agreedDue":"2030-01-01T00:00:00Z","postpones":[{"id":"x"}]}'::jsonb || jsonb_build_object('dueAt', (select due from d0))) = 'ok');
+select t.ok('nothing put off yet', not t.get('tasks', 'po') ?| array['agreedDue', 'postpones']);
+select t.as('emp'), t.ok('no date without a reason', t.edit('tasks', 'po', '{"dueAt":"2031-01-01T00:00:00Z"}') = 'forbidden' and pg_temp.off('po', 2, '   a  ') = 'postpone-reason');
+select t.ok('not earlier, not past a week', pg_temp.off('po', -0.5) = 'forbidden' and pg_temp.off('po', 0) = 'forbidden' and pg_temp.off('po', 7.1) = 'forbidden');
+select t.ok('not from a date that changed', pg_temp.off('po', 2, 'some reason', '2029-01-01T00:00:00Z') = 'postpone-changed');
+select t.ok('put off once', pg_temp.off('po', 2) = 'ok');
+select t.ok('the server writes who, when and the first date', d ->> 'agreedDue' = (select due from d0) and d #>> '{postpones,0,by}' = 'u4' and not d #> '{postpones,0}' ? 'okBy' and (d #>> '{postpones,0,at}')::timestamptz > now() - interval '1 minute') from t.get('tasks', 'po') d;
+select t.ok('the history stays', t.edit('tasks', 'po', '{"postpones":[]}') = 'ok' and jsonb_array_length(t.get('tasks', 'po') -> 'postpones') = 1);
+select t.ok('nor accepts it himself', t.push('tasks', 'po', d - 'agreedDue', d) = 'ok' and t.get('tasks', 'po') ? 'agreedDue') from t.get('tasks', 'po') d;
+select t.as('peer'), t.ok('a stranger to the task can''t', pg_temp.off('po', 1) is distinct from 'ok');
+select t.as('admin');
+select t.ok('accepting only what was seen', t.push('tasks', 'po', d - 'agreedDue', d) = 'postpone-changed') from t.get('tasks', 'po') d;
+select t.ok('accepted', t.push('tasks', 'po', jsonb_set(d - 'agreedDue', '{postpones,0,okBy}', '"u5"'), d) = 'ok' and t.get('tasks', 'po') #>> '{postpones,0,okBy}' = 'u2' and not t.get('tasks', 'po') ? 'agreedDue') from t.get('tasks', 'po') d;
+create temp table d1 as select t.get('tasks', 'po') ->> 'dueAt' due;
+select t.as('emp'), t.ok('second time counts from the accepted date', pg_temp.off('po', 7) = 'ok' and t.get('tasks', 'po') ->> 'agreedDue' = (select due from d1));
+select t.ok('no third', pg_temp.off('po', 1) = 'postpone-limit');
+select t.as('admin'), t.ok('other edits leave it alone', t.edit('tasks', 'po', '{"title":"P2"}') = 'ok' and t.get('tasks', 'po') ? 'agreedDue');
+select t.ok('a date from the admin settles it', t.edit('tasks', 'po', '{"dueAt":"2030-02-01T00:00:00.000Z"}') = 'ok' and not t.get('tasks', 'po') ? 'agreedDue' and jsonb_array_length(t.get('tasks', 'po') -> 'postpones') = 2);
+select t.as('emp'), t.ok('and gives no new turns', pg_temp.off('po', 1) = 'postpone-limit');
+select t.as('admin'), t.ok('late task', t.push('tasks', 'pl', '{"id":"pl","companyId":"c1","title":"P","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[],"comments":[],"dueAt":"2026-01-01T00:00:00Z"}') = 'ok' and t.push('tasks', 'pd', '{"id":"pd","companyId":"c1","title":"P","creatorId":"u2","assigneeId":"u4","status":"review","subtasks":[],"comments":[],"dueAt":"2090-01-01T00:00:00Z"}') = 'ok');
+select t.as('emp'), t.ok('too late, or handed over', pg_temp.off('pl', 7) = 'postpone-late' and pg_temp.off('pd', 1) = 'forbidden');
+select t.as('admin'), t.push('tasks', x, t.get('tasks', x), null, true) from unnest(array['po', 'pl', 'pd']) x \g /dev/null
 
 -- two people editing one task at once keep both edits
 select t.as('admin'), t.push('tasks', 't2', '{"id":"t2","companyId":"c1","title":"B2","creatorId":"u2","assigneeId":"u5","status":"todo","subtasks":[],"comments":[{"id":"a","userId":"u2","text":"1"}]}',
@@ -291,6 +322,56 @@ select t.as('peer'), t.ok('out at once', (select count(*) from records) = 0 and 
 do $$ begin perform t.push('tasks', 't2', '{"id":"t2"}'); raise 'x'; exception when insufficient_privilege then null; end $$;
 select t.as('admin'), t.ok('can come back', t.push('memberships', 'u5:c1', '{"userId":"u5","companyId":"c1","role":"employee"}') = 'ok');
 select t.as('peer'), t.ok('the same account needs no new code', claim_workspace() = 'member');
+-- announcements: general managers only, inside their company, and everyone confirms for themselves
+begin;
+select t.as('emp'), t.ok('an employee can''t announce', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u4","title":"x","toIds":["u5"]}') = 'forbidden');
+select t.as('lead'), t.ok('nor a manager', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u3","title":"x","toIds":["u4"]}') = 'forbidden');
+select t.as('admin'), t.ok('not in another company', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c2","authorId":"u2","title":"x","toIds":["u6"]}') = 'forbidden');
+select t.ok('not to people outside it', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u2","title":"x","toIds":["u4","u6"]}') = 'not-in-company');
+select t.ok('not in someone''s name', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u1","title":"x","toIds":["u4"]}') = 'forbidden');
+select t.ok('needs words and people', t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u2","title":" ","toIds":["u4"]}') = 'bad-post' and t.push('posts', 'ps0', '{"id":"ps0","companyId":"c1","authorId":"u2","title":"x","toIds":[]}') = 'bad-post');
+select t.ok('sent', t.push('posts', 'ps1', '{"id":"ps1","companyId":"c1","authorId":"u2","title":"Hours","body":"9 to 5","toIds":["u3","u4"],"at":"2099-01-01T00:00:00Z"}') = 'ok');
+select t.ok('never in the future', (t.get('posts', 'ps1') ->> 'at')::timestamptz <= now());
+select t.ok('its alert', t.push('notifications', 'pn1', '{"id":"pn1","userId":"u4","companyId":"c1","kind":"system","title":"x","body":"x","postId":"ps1","read":false}') = 'ok');
+select t.ok('the words stay', t.edit('posts', 'ps1', '{"title":"Other"}') = 'forbidden' and t.edit('posts', 'ps1', '{"toIds":["u3","u4","u5"]}') = 'forbidden');
+select t.ok('a reminder is noted', t.edit('posts', 'ps1', '{"remindedAt":"2099-01-01T00:00:00Z"}') = 'ok' and (t.get('posts', 'ps1') ->> 'remindedAt')::timestamptz <= now());
+select t.ok('nobody confirms for another', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4","userId":"u4","postId":"ps1"}') = 'forbidden');
+select t.as('peer'), t.ok('not sent to them', t.sees('posts') = '' and t.push('receipts', 'ps1:u5', '{"id":"ps1:u5","userId":"u5","postId":"ps1"}') = 'forbidden');
+select t.as('other'), t.ok('other company', t.sees('posts') = '');
+select t.as('emp'), t.ok('sees it', t.sees('posts') = 'ps1');
+select t.ok('own id only', t.push('receipts', 'ps1:u3', '{"id":"ps1:u3","userId":"u3","postId":"ps1"}') = 'bad-id');
+select t.ok('confirms', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4","userId":"u3","companyId":"c2","byId":"u4","postId":"ps1","at":"2020-01-01T00:00:00Z"}') = 'ok');
+select t.ok('the server fills it in', t.get('receipts', 'ps1:u4') - 'at' = '{"id":"ps1:u4","userId":"u4","companyId":"c1","byId":"u2","postId":"ps1"}');
+select t.ok('not before it was sent', (t.get('receipts', 'ps1:u4') ->> 'at')::timestamptz >= (t.get('posts', 'ps1') ->> 'at')::timestamptz);
+create temp table first_at on commit drop as select t.get('receipts', 'ps1:u4') d;
+select t.ok('once', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4","userId":"u4","postId":"ps1"}') = 'ok' and t.get('receipts', 'ps1:u4') = (select d from first_at));
+select t.ok('and for good', t.push('receipts', 'ps1:u4', t.get('receipts', 'ps1:u4'), t.get('receipts', 'ps1:u4'), true) = 'forbidden');
+select t.as('admin'), t.ok('the sender sees who confirmed', t.sees('receipts') = 'ps1:u4');
+select t.as('other'), t.ok('other company sees nothing', t.sees('receipts') = '');
+select t.as('emp'), t.ok('can''t remove it', t.push('posts', 'ps1', t.get('posts', 'ps1'), t.get('posts', 'ps1'), true) = 'forbidden');
+
+-- opening a task: only by whoever has work in it, seen by whoever asked for it and whoever leads them
+select t.ok('opened', t.push('receipts', 't1:u4', '{"id":"t1:u4","userId":"u4","taskId":"t1"}') = 'ok' and t.get('receipts', 't1:u4') ->> 'byId' = 'u2');
+select t.ok('not a task of others', t.push('receipts', 't2:u4', '{"id":"t2:u4","userId":"u4","taskId":"t2"}') = 'forbidden');
+select t.ok('not one that isn''t there', t.push('receipts', 'nope:u4', '{"id":"nope:u4","userId":"u4","taskId":"nope"}') = 'forbidden');
+select t.ok('asks a colleague', t.push('tasks', 'sn1', '{"id":"sn1","companyId":"c1","title":"x","creatorId":"u4","assigneeId":"u5","status":"todo","subtasks":[],"comments":[],"createdAt":"2026-12-01T00:00:00Z"}') = 'ok');
+select t.ok('own request isn''t "opened"', t.push('receipts', 'sn1:u4', '{"id":"sn1:u4","userId":"u4","taskId":"sn1"}') = 'forbidden');
+select t.as('peer'), t.ok('the colleague opens it', t.push('receipts', 'sn1:u5', '{"id":"sn1:u5","userId":"u5","taskId":"sn1"}') = 'ok');
+select t.ok('and sees only their own', t.sees('receipts') = 'sn1:u5');
+select t.as('emp'), t.ok('whoever asked sees it', t.sees('receipts') = 'ps1:u4,sn1:u5,t1:u4');
+select t.as('lead'), t.ok('a manager sees their team', t.sees('receipts') = 'ps1:u4,t1:u4');
+select t.as('admin'), t.ok('step owner', t.push('tasks', 'sn2', '{"id":"sn2","companyId":"c1","title":"x","creatorId":"u2","assigneeId":"u4","status":"todo","subtasks":[{"id":"a","title":"a","done":false,"assigneeId":"u5"}],"comments":[],"createdAt":"2026-12-01T00:00:00Z"}') = 'ok');
+select t.as('peer'), t.ok('opens it too', t.push('receipts', 'sn2:u5', '{"id":"sn2:u5","userId":"u5","taskId":"sn2"}') = 'ok');
+
+-- what goes with them
+select t.as('admin'), t.ok('remove the task', t.push('tasks', 'sn2', t.get('tasks', 'sn2'), t.get('tasks', 'sn2'), true) = 'ok' and t.get('receipts', 'sn2:u5') is null);
+select t.ok('remove the announcement', t.push('posts', 'ps1', t.get('posts', 'ps1'), t.get('posts', 'ps1'), true) = 'ok' and t.get('receipts', 'ps1:u4') is null and t.get('receipts', 't1:u4') is not null);
+select t.ok('the app removes both at once', t.push('receipts', 'ps1:u4', '{"id":"ps1:u4"}', '{"id":"ps1:u4"}', true) = 'ok');
+reset role;
+select t.ok('its alert went too', (select deleted from records where kind = 'notifications' and id = 'pn1'));
+rollback;
+set role authenticated;
+
 select t.as('admin'), t.ok('regenerate cuts access', length(new_invite('lead@x.co')) = 8);
 select t.as('lead'), t.ok('cut', claim_workspace() = 'needs-code' and (select count(*) from records) = 0);
 
@@ -350,6 +431,44 @@ select t.ok('works, and must be changed', (select encrypted_password = extension
 select t.ok('signed out everywhere', not exists (select 1 from auth.sessions s join auth.users u on u.id = s.user_id where u.email = 'emp@x.co'));
 select t.ok('others untouched', (select count(*) from auth.users where encrypted_password = 'old') = 2 and (select count(*) from auth.sessions) = 2);
 select t.ok('anon can''t', not has_function_privilege('anon', 'reset_password(text)', 'execute'));
+
+-- given work: the reviewer checks it, the owner receives it, and nobody else closes it
+set role authenticated;
+begin;
+select t.as('owner'), t.ok('an ordinary employee again', t.edit('memberships', 'u5:c1', '{"role":"employee"}') = 'ok');
+select t.as('admin'), t.ok('reviewer is the owner''s choice', t.edit('memberships', 'u4:c1', '{"reviewerId":"u5"}') = 'forbidden');
+select t.as('emp'), t.ok('nor the employee''s', t.edit('memberships', 'u4:c1', '{"reviewerId":"u5"}') = 'forbidden');
+select t.as('owner'), t.ok('nobody reviews themselves', t.edit('memberships', 'u4:c1', '{"reviewerId":"u4"}') = 'forbidden');
+select t.as('peer'); create temp table st as select access_stamp() s; grant all on st to authenticated;
+select t.as('owner'), t.ok('owner sets one', t.edit('memberships', 'u4:c1', '{"reviewerId":"u5"}') = 'ok');
+select t.as('peer'), t.ok('their app loads again', access_stamp() <> (select s from st));
+select t.as('admin'), t.ok('admin edits the rest', t.edit('memberships', 'u4:c1', '{"title":"x"}') = 'ok');
+select t.ok('give', t.push('tasks', 'rv', '{"id":"rv","companyId":"c1","title":"x","creatorId":"u2","assigneeId":"u4","status":"todo","createdAt":"2026-12-01T00:00:00Z","comments":[],"subtasks":[]}') = 'ok');
+select t.as('peer'), t.ok('reviewer sees it', t.get('tasks', 'rv') is not null);
+select t.ok('not before it is handed in', t.edit('tasks', 'rv', '{"status":"review"}') = 'forbidden' and t.edit('tasks', 'rv', '{"title":"y"}') = 'forbidden');
+select t.as('emp'), t.ok('done means handed in', t.edit('tasks', 'rv', '{"status":"done","completedAt":"2030-01-01T00:00:00Z"}') = 'ok');
+select t.ok('handed in', t.get('tasks', 'rv') ->> 'status' = 'review' and not t.get('tasks', 'rv') ? 'completedAt' and (t.get('tasks', 'rv') ->> 'submittedAt')::timestamptz <= now());
+select t.ok('no self review', t.edit('tasks', 'rv', '{"reviewedAt":"2026-12-01T00:00:00Z","reviewedBy":"u5"}') = 'ok' and not t.get('tasks', 'rv') ? 'reviewedAt');
+select t.ok('nor receiving', t.edit('tasks', 'rv', '{"receivedBy":"u1"}') = 'forbidden');
+select t.as('admin'), t.ok('the general manager can''t close it', t.edit('tasks', 'rv', '{"status":"done","receivedBy":"u1"}') = 'ok' and t.get('tasks', 'rv') ->> 'status' = 'review' and not t.get('tasks', 'rv') ?| '{receivedBy,reviewedAt}');
+select t.as('peer'), t.ok('reviewer changes nothing else', t.edit('tasks', 'rv', '{"title":"y"}') = 'forbidden' and t.edit('tasks', 'rv', '{"rating":5,"ratedBy":"u5"}') = 'forbidden');
+select t.ok('reviewer says good', t.edit('tasks', 'rv', '{"reviewedAt":"2020-01-01T00:00:00Z","reviewedBy":"u3"}') = 'ok' and t.get('tasks', 'rv') ->> 'reviewedBy' = 'u5' and (t.get('tasks', 'rv') ->> 'reviewedAt')::timestamptz > now() - interval '1 minute' and t.get('tasks', 'rv') ->> 'status' = 'review');
+select t.ok('reviewer can''t close it', t.edit('tasks', 'rv', '{"status":"done"}') = 'ok' and t.get('tasks', 'rv') ->> 'status' = 'review');
+select t.ok('sends it back with a note', t.edit('tasks', 'rv', '{"status":"doing","comments":[{"id":"c1","userId":"u5","text":"fix"}]}') = 'ok' and not t.get('tasks', 'rv') ?| '{reviewedAt,submittedAt}');
+select t.as('emp'), t.ok('again', t.edit('tasks', 'rv', '{"status":"review"}') = 'ok' and t.get('tasks', 'rv') ? 'submittedAt' and not t.get('tasks', 'rv') ? 'reviewedAt');
+select t.as('peer'), t.ok('done from the reviewer = good', t.edit('tasks', 'rv', '{"status":"done"}') = 'ok' and t.get('tasks', 'rv') ->> 'reviewedBy' = 'u5');
+create temp table sub as select t.get('tasks', 'rv') ->> 'submittedAt' as h;
+grant all on sub to authenticated;
+select t.as('owner'), t.ok('owner receives', t.edit('tasks', 'rv', '{"status":"done","completedAt":"2030-01-01T00:00:00Z"}') = 'ok' and t.get('tasks', 'rv') @> '{"status":"done","receivedBy":"u1","reviewedBy":"u5"}' and t.get('tasks', 'rv') ->> 'submittedAt' = (select h from sub));
+select t.as('emp'), t.ok('closed', t.edit('tasks', 'rv', '{"status":"doing"}') = 'forbidden');
+select t.as('admin'), t.ok('for the general manager too', t.edit('tasks', 'rv', '{"status":"doing"}') = 'forbidden' and t.edit('tasks', 'rv', '{"rating":4,"ratedBy":"u2"}') = 'ok' and t.get('tasks', 'rv') ->> 'status' = 'done');
+-- a finished task of one's own, handed to someone, is not finished work of theirs
+select t.ok('own work closes', t.push('tasks', 'ow', '{"id":"ow","companyId":"c1","title":"x","creatorId":"u2","assigneeId":"u2","status":"done","comments":[],"subtasks":[]}') = 'ok' and t.get('tasks', 'ow') ->> 'status' = 'done');
+select t.ok('no way round', t.edit('tasks', 'ow', '{"assigneeId":"u4"}') = 'ok' and t.get('tasks', 'ow') ->> 'status' = 'review');
+select t.as('emp'), t.ok('own note', t.push('tasks', 'nt', '{"id":"nt","companyId":"c1","title":"x","creatorId":"u4","assigneeId":"u4","status":"done","comments":[],"subtasks":[]}') = 'ok' and t.get('tasks', 'nt') ->> 'status' = 'done');
+select t.as('peer'), t.ok('a private note isn''t the reviewer''s', t.get('tasks', 'nt') is null);
+rollback;
+set role authenticated;
 
 -- moving someone to another company (the app sends it as one batch): they never lose their sign-in, and their task follows
 begin;

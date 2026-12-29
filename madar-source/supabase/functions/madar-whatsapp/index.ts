@@ -58,10 +58,13 @@ const rid = (p: string) => p + crypto.randomUUID().replace(/-/g, '').slice(0, 10
 const STATUS_LABEL: Rec = { todo: 'لسه', doing: 'شغالين عليها', review: 'مراجعة', done: 'خلصت' }
 
 async function setStatus(d: Data, task: Rec, status: string, actor: Rec) {
-  if (task.status === status) return
+  // given work is closed in the app only, by Madar's owner (src/lib/review.ts): from here it is handed in
+  const given = task.assigneeId && task.assigneeId !== task.creatorId && !task.peer
+  if (given && status === 'done') status = 'review'
+  if (task.status === status || (given && task.receivedBy)) return
   // same rules as src/lib/store.ts: handing in for review is when the work was delivered
   const now = new Date().toISOString()
-  const next = { ...task, status, completedAt: status === 'done' ? now : undefined, submittedAt: status === 'review' ? now : status === 'done' ? task.submittedAt : undefined }
+  const next = { ...task, status, completedAt: status === 'done' ? now : undefined, submittedAt: status === 'review' ? now : status === 'done' ? task.submittedAt : undefined, reviewedAt: undefined, reviewedBy: undefined }
   await change('tasks', task.id, task, next)
   Object.assign(task, next)
   // tell the other people on the task, like the app does
