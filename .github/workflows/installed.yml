@@ -1,5 +1,6 @@
 name: installed
 on: { push: { branches: [desktop-installed-test], paths: ['desktop-check/**', '.github/workflows/installed.yml'] } }
+concurrency: { group: installed, cancel-in-progress: true }
 permissions: { contents: write }
 jobs:
   t:
@@ -14,7 +15,7 @@ jobs:
         run: |
           gh release download desktop-draft-5 -p '*.exe' -D setup
           Get-AuthenticodeSignature (Get-Item setup/*.exe) | Format-List Status
-          $p = Start-Process (Get-Item setup/*.exe) -ArgumentList '/S' -PassThru -Wait; "installer exit $($p.ExitCode)"
+          $p = Start-Process (Get-Item setup/*.exe) -ArgumentList '/S' -PassThru; $null = $p.Handle; $p.WaitForExit(120000); "installer exit $($p.ExitCode)"
           Start-Sleep 3; Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Depth 2 | Select FullName
           Get-Process Madar -ErrorAction SilentlyContinue | Stop-Process -Force
           $exe = (Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter Madar.exe | Select -First 1).FullName
