@@ -95,14 +95,15 @@ export function circling(ids: number[]): number {
   return -1
 }
 
-/** Nobody spoke in this piece */
+/** Nothing at all in this piece (a muted microphone). Faint talk must go through: the model hears it as well as loud talk,
+ *  and answers plain noise with nothing */
 export function silent(sound: Float32Array): boolean {
   const step = RATE / 10
   let loud = 0
   for (let at = 0; at + step <= sound.length; at += step) {
     let sum = 0
     for (let i = at; i < at + step; i++) sum += Math.abs(sound[i])
-    if (sum / step > 0.004) loud++
+    if (sum / step > 0.0002) loud++
   }
   return loud < 3
 }

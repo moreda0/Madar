@@ -3,6 +3,8 @@ import { useSearchParams } from 'react-router-dom'
 import { ask, useStore, useUI } from '../lib/store'
 import { assignableUsers, roleIn, seesAll, useCompanyMap, useMyCompanies, useUserMap } from '../lib/access'
 import { ListenCard, useListen } from '../components/ListenCard'
+import { canRun } from '../lib/listen'
+import { MicLevel, Playback } from '../components/MicLevel'
 import { FreeUsed, TextGoes } from '../components/TextGoes'
 import { DRAFT_KEY, processMeeting, transcribeMeeting, type MeetingDraft } from '../lib/sync'
 import { MeetingRecorder } from '../lib/audio'
@@ -207,6 +209,8 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
   const here = useListen((x) => x.state === 'ready')
   const [told, setTold] = useState(false)
   const [error, setError] = useState('')
+  const [sound, setSound] = useState<MediaStream | null>(null)
+  const [sparse, setSparse] = useState(false)
   const [startedAt, setStartedAt] = useState<string>(draft?.startedAt ?? new Date().toISOString())
   const [minutes, setMinutes] = useState(draft?.minutes ?? 0)
   // review
@@ -257,6 +261,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
     let stream: MediaStream
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: ROOM }) } catch { setError('اسمح للمايك من إعدادات المتصفح وجرب تاني.'); return }
     try { recorder.current = new MeetingRecorder(stream) } catch { stream.getTracks().forEach((t) => t.stop()); setError('المتصفح ده مش بيسجّل صوت.'); return }
+    setSound(stream)
     setTranscript('')
     setParts([])
     t0.current = Date.now()
@@ -308,6 +313,10 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
       const said = audio.length ? await transcribeMeeting(audio, context(), (done, of) => setProgress(Math.max(1, Math.round((done / of) * 100)))) : text
       if (audio.length) setTranscript(said)
       setProgress(0)
+      // people say about 13 letters a second: far fewer means the voices didn't come through
+      const seconds = mode !== 'live' ? 0 : elapsed || (minutes > 1 ? minutes * 60 : 0)
+      if (audio.length && said.length < 20) throw new Error(`${seconds >= 60 ? `التسجيل حوالي ${minutes === 1 ? 'دقيقة' : minutes === 2 ? 'دقيقتين' : minutes <= 10 ? `${minutes} دقايق` : `${minutes} دقيقة`}، بس` : 'التسجيل'} مطلعش منه كلام كفاية${said ? ` («${said}»)` : ''}. الصوت غالبًا واطي أو بعيد عن المايك. ${mode === 'live' ? 'شغّل التسجيل فوق واسمعه، ولو الكلام واضح فيه' : 'لو الكلام واضح فيه'} ${here ? 'دوس «اسمع التسجيل من الأول تاني».' : canRun() ? 'دوس «نزّله» وبعدها «اسمع التسجيل من الأول تاني».' : 'افتح مدار من الكمبيوتر وارفع التسجيل من هناك، هيفهمه أحسن.'}`)
+      setSparse(audio.length > 0 && seconds >= 60 && said.length < seconds * 2)
       const d = await processMeeting(said, context())
       // what was heard, with the misheard words put right
       if (mode !== 'text' && d.transcript) setTranscript(d.transcript)
@@ -402,10 +411,12 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
                 <div className="muted" style={{ fontSize: 13, textAlign: 'center' }}>
                   {recording ? 'بسمع… خلّي الموبايل أو اللابتوب قريب من اللي بيتكلموا.' : 'للمكالمات: افتح السبيكر وسجّل من هنا، أو ارفع تسجيل المكالمة.'}
                 </div>
+                {recording && sound && <MicLevel stream={sound} />}
+                {!recording && parts.length > 0 && <Playback files={parts} />}
                 {transcript && !recording && (
                   <textarea className="textarea input" style={{ width: '100%', minHeight: 140 }} value={transcript} onChange={(e) => setTranscript(e.target.value)} aria-label="الكلام المتسجل" />
                 )}
-                {transcript && !recording && parts.length > 0 && <button className="btn sm" onClick={() => go(true)} disabled={step === 'working' || mustTell}><Icon name="mic" size={16} /> اسمع التسجيل من الأول تاني</button>}
+                {(transcript || error) && !recording && parts.length > 0 && <button className="btn sm" onClick={() => go(true)} disabled={step === 'working' || mustTell}><Icon name="mic" size={16} /> اسمع التسجيل من الأول تاني</button>}
               </div>
             )}
 
@@ -437,6 +448,7 @@ function NewMeeting({ draft, onClose, onSaved }: { draft: SavedDraft | null; onC
         {step === 'review' && (
           <>
             <FreeUsed />
+            {sparse && <div className="card muted" role="status" style={{ fontSize: 13 }}>الكلام اللي طلع قليل على مدة التسجيل، فممكن يكون فيه كلام ضاع. راجعه كويس.</div>}
             <label className="field"><span>العنوان</span><input className="input" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="اجتماع" /></label>
             <label className="field"><span>الملخص</span><textarea className="textarea input" value={summary} onChange={(e) => setSummary(e.target.value)} /></label>
             <div className="grid grid-2">

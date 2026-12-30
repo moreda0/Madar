@@ -25,6 +25,7 @@ describe('writing speech down on the device', () => {
   it('skips a piece where nobody spoke', () => {
     expect(silent(new Float32Array(16000))).toBe(true)
     expect(silent(new Float32Array(16000).fill(0.05))).toBe(false)
+    expect(silent(new Float32Array(16000).fill(0.001))).toBe(false) // faint talk isn't silence
   })
   it('unpacks 4-bit weights', () => {
     const file = new Uint8Array(24)

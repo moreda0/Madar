@@ -92,3 +92,21 @@ export class MeetingRecorder {
     })
   }
 }
+
+/** How loud the microphone is, five times a second: 0.004 and up is somebody talking near it. Call the answer to stop */
+export function watchLevel(stream: MediaStream, onLevel: (level: number) => void): () => void {
+  const ctx = new AudioContext()
+  const ear = ctx.createAnalyser()
+  ear.fftSize = 4096
+  ctx.createMediaStreamSource(stream).connect(ear)
+  const at = new Float32Array(ear.fftSize)
+  const timer = setInterval(() => {
+    // a paused reader answers zeros, which isn't the same as silence
+    if (ctx.state !== 'running') { ctx.resume().catch(() => {}); return }
+    ear.getFloatTimeDomainData(at)
+    let sum = 0
+    for (const v of at) sum += Math.abs(v)
+    onLevel(sum / at.length)
+  }, 200)
+  return () => { clearInterval(timer); ctx.close().catch(() => {}) }
+}
