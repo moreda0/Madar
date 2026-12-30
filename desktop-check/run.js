@@ -1,4 +1,5 @@
 // Drives the INSTALLED program over its debugging port
+setTimeout(() => { console.log('FAIL timeout'); process.exit(1) }, 75000)
 const fs = require('fs'), { execFileSync } = require('child_process')
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const list = async () => (await fetch('http://127.0.0.1:9333/json')).json()
@@ -17,5 +18,5 @@ const shot = (n) => execFileSync('powershell', ['-NoProfile', '-Command', `Add-T
   console.log('OVERLAY', o?.url); if (!o) { shot('2-none'); console.log('FAIL no overlay'); process.exit(1) }
   const ov = await talk(o)
   for (let i = 0; i < 7; i++) { await sleep(1500); console.log(i, await ov.ev(`JSON.stringify({c:document.querySelectorAll('canvas').length,size:[innerWidth,innerHeight],pix:(()=>{const c=document.querySelector('canvas');if(!c||!c.width)return 0;const d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=400)if(d[i])n++;return n})(),fonts:[...document.fonts].map(f=>f.family+f.weight+f.status).join()})`)); if (i === 1 || i === 4) shot('2-run' + i) }
-  console.log('LOGS', site.logs.slice(0, 10), ov.logs)
+  console.log('LOGS', site.logs.slice(0, 10), ov.logs); process.exit(0)
 })().catch((e) => { console.log('FAIL', e); process.exit(1) })

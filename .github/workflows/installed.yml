@@ -5,7 +5,7 @@ permissions: { contents: write }
 jobs:
   t:
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 7
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
