@@ -1,0 +1,29 @@
+name: installed
+on: { push: { branches: [desktop-installed-test], paths: ['desktop-check/**', '.github/workflows/installed.yml'] } }
+permissions: { contents: write }
+jobs:
+  t:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download desktop-draft-5 -p '*.exe' -D setup
+          Get-AuthenticodeSignature (Get-Item setup/*.exe) | Format-List Status
+          $p = Start-Process (Get-Item setup/*.exe) -ArgumentList '/S' -PassThru -Wait; "installer exit $($p.ExitCode)"
+          Start-Sleep 3; Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Depth 2 | Select FullName
+          Get-Process Madar -ErrorAction SilentlyContinue | Stop-Process -Force
+          $exe = (Get-ChildItem "$env:LOCALAPPDATA/Programs" -Recurse -Filter Madar.exe | Select -First 1).FullName
+          foreach ($mode in '', '--hidden') {
+            "=== mode '$mode'"
+            Start-Process $exe -ArgumentList (@('--remote-debugging-port=9333','--remote-allow-origins=*',$mode) | Where-Object { $_ })
+            New-Item -ItemType Directory -Force "out$mode" | Out-Null; Push-Location "out$mode"; node ../desktop-check/run.js; Pop-Location
+            Get-Process Madar -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
+          }
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: shots, path: 'out*/*.png' }
